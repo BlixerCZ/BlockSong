@@ -1,0 +1,6 @@
+plugins {
+    // https://maven.fabricmc.net/net/fabricmc/fabric-loom/net.fabricmc.fabric-loom.gradle.plugin/maven-metadata.xml
+    id 'net.fabricmc.fabric-loom' version '1.20.2' apply false
+    // Used by :common to compile against plain vanilla Minecraft (NeoForm), see https://projects.neoforged.net/neoforged/moddevgradle
+    id 'net.neoforged.moddev' version '2.0.151' apply false
+}

@@ -1,0 +1,30 @@
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        mavenCentral()
+        exclusiveContent {
+            forRepository {
+                maven {
+                    name = 'Fabric'
+                    url = uri('https://maven.fabricmc.net')
+                }
+            }
+            filter {
+                includeGroupAndSubgroups('net.fabricmc')
+            }
+        }
+    }
+}
+
+plugins {
+    id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+}
+
+// Should match the folder name, otherwise IntelliJ may complain (IDEA-317606).
+rootProject.name = 'BlockSong'
+includeBuild('build-logic')
+
+// Loader-independent code (audio engine, music logic, mixins into vanilla classes).
+include('common')
+// Loader-specific glue. Add 'neoforge' here later (see README).
+include('fabric')

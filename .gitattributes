@@ -1,0 +1,8 @@
+# Store text with LF in the repository; gradlew must keep LF to run on Linux/macOS.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+*.jar binary
+*.ogg binary
+*.png binary

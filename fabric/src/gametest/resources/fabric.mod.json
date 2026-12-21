@@ -1,0 +1,15 @@
+{
+    "schemaVersion": 1,
+    "id": "blocksong-gametest",
+    "version": "1.0.0",
+    "name": "BlockSong Game Tests",
+    "environment": "client",
+    "entrypoints": {
+        "fabric-client-gametest": [
+            "dev.blocksong.gametest.BlockSongClientGameTest"
+        ]
+    },
+    "depends": {
+        "blocksong": "*"
+    }
+}
