@@ -1,0 +1,7 @@
+{
+  "priority": 100,
+  "when": "entity_nearby('warden', 48)",
+  "music": "blocksong:example/danger",
+  "fade_in": 1,
+  "fade_out": 5
+}

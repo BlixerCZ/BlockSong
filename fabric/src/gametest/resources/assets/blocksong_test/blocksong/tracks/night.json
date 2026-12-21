@@ -1,0 +1,7 @@
+{
+  "priority": 10001,
+  "when": "is_night",
+  "music": "blocksong:example/night",
+  "fade_in": 0.5,
+  "fade_out": 0.5
+}

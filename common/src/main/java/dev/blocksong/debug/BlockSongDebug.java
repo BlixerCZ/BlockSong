@@ -1,0 +1,181 @@
+package dev.blocksong.debug;
+
+import dev.blocksong.audio.MusicEngine;
+import dev.blocksong.music.GameEnvironment;
+import dev.blocksong.music.MusicDirector;
+import dev.blocksong.music.StructureTracker;
+import dev.blocksong.script.TrackDefinition;
+import dev.blocksong.script.TrackLibrary;
+import dev.blocksong.script.expr.Expression;
+import dev.blocksong.script.expr.ExpressionException;
+import dev.blocksong.script.expr.Variable;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Output of the {@code /blocksong} client command, for script authors. Loader-independent: each
+ * loader registers the command and prints these lines.
+ */
+public final class BlockSongDebug {
+    private BlockSongDebug() {
+    }
+
+    /** {@code /blocksong status}: what plays, engine state, load errors. */
+    public static List<Component> status(Minecraft minecraft) {
+        MusicDirector director = MusicDirector.get();
+        TrackLibrary.Snapshot library = TrackLibrary.get().snapshot();
+        MusicEngine.Stats stats = director.engine().stats();
+        List<Component> lines = new ArrayList<>();
+        lines.add(header("status"));
+
+        TrackDefinition current = director.currentTrack();
+        lines.add(label("Playing: ").append(current == null
+                ? Component.literal("nothing (vanilla music)").withStyle(ChatFormatting.GRAY)
+                : Component.literal(current.id()).withStyle(ChatFormatting.GREEN)
+                        .append(Component.literal("  priority " + current.priority() + ", pack " + current.source()).withStyle(ChatFormatting.GRAY))));
+        TrackDefinition pending = director.pendingTrack();
+        if (pending != null) {
+            lines.add(label("Switching to: ").append(Component.literal(pending.id()).withStyle(ChatFormatting.YELLOW)));
+        }
+        lines.add(label("Engine: ").append(Component.literal(String.format(Locale.ROOT, "%s, %d voice(s), level %.2f, %d underrun(s)",
+                stats.outputRunning() ? "running" : "stopped", stats.voices(), stats.peak(), stats.underruns())).withStyle(ChatFormatting.WHITE)));
+        StructureTracker.Snapshot structures = director.structures().snapshot();
+        lines.add(label("Structures: ").append(Component.literal(!structures.available()
+                ? "unknown (multiplayer)"
+                : structures.ids().isEmpty() ? "none here" : String.join(", ", structures.ids())).withStyle(ChatFormatting.WHITE)));
+        lines.add(label("Tracks: ").append(Component.literal(library.tracks().size() + " loaded, "
+                + library.disabled().size() + " disabled, " + library.errors().size() + " with errors").withStyle(ChatFormatting.WHITE)));
+        for (TrackLibrary.LoadError error : library.errors()) {
+            lines.add(Component.literal(" ✘ " + error.file()).withStyle(ChatFormatting.RED)
+                    .append(Component.literal(" (" + error.pack() + ")").withStyle(ChatFormatting.GRAY)));
+            for (String line : error.message().split("\n")) {
+                lines.add(Component.literal("   " + line).withStyle(ChatFormatting.GRAY));
+            }
+        }
+        return lines;
+    }
+
+    /** {@code /blocksong tracks}: every track, highest priority first, and whether it matches now. */
+    public static List<Component> tracks(Minecraft minecraft) {
+        if (minecraft.level == null || minecraft.player == null) {
+            return List.of(error("Join a world first."));
+        }
+        MusicDirector director = MusicDirector.get();
+        GameEnvironment env = new GameEnvironment(minecraft, director.structures().snapshot());
+        TrackDefinition current = director.currentTrack();
+        List<Component> lines = new ArrayList<>();
+        lines.add(header("tracks (highest priority first; the first match plays)"));
+        boolean chosen = false;
+        for (TrackDefinition track : TrackLibrary.get().snapshot().tracks()) {
+            boolean match = director.test(track, env);
+            boolean playing = current != null && current.id().equals(track.id());
+            MutableComponent line = Component.literal(match ? " ✔ " : " ✘ ").withStyle(match ? ChatFormatting.GREEN : ChatFormatting.DARK_GRAY)
+                    .append(Component.literal(String.format(Locale.ROOT, "%5d ", track.priority())).withStyle(ChatFormatting.GRAY))
+                    .append(Component.literal(track.id()).withStyle(playing ? ChatFormatting.GREEN : match && !chosen ? ChatFormatting.YELLOW : ChatFormatting.WHITE));
+            if (playing) {
+                line.append(Component.literal("  ♪ playing").withStyle(ChatFormatting.GREEN));
+            }
+            lines.add(line);
+            lines.add(Component.literal("         " + track.when().source()).withStyle(ChatFormatting.DARK_GRAY));
+            chosen |= match;
+        }
+        if (lines.size() == 1) {
+            lines.add(Component.literal("No tracks loaded.").withStyle(ChatFormatting.GRAY));
+        }
+        return lines;
+    }
+
+    /** {@code /blocksong vars}: the current value of every variable. */
+    public static List<Component> vars(Minecraft minecraft) {
+        if (minecraft.level == null || minecraft.player == null) {
+            return List.of(error("Join a world first."));
+        }
+        GameEnvironment env = new GameEnvironment(minecraft, MusicDirector.get().structures().snapshot());
+        List<Component> lines = new ArrayList<>();
+        lines.add(header("variables"));
+        for (Variable v : Variable.values()) {
+            Object value = switch (v.type()) {
+                case BOOLEAN -> env.flag(v);
+                case NUMBER -> format(env.number(v));
+                case STRING -> "'" + env.text(v) + "'";
+            };
+            lines.add(Component.literal(" " + v.scriptName() + " = ").withStyle(ChatFormatting.GRAY)
+                    .append(Component.literal(String.valueOf(value)).withStyle(valueColor(value))));
+        }
+        return lines;
+    }
+
+    /** {@code /blocksong eval <expression>}: evaluates an expression right now. */
+    public static List<Component> eval(Minecraft minecraft, String source) {
+        Expression expression;
+        try {
+            expression = Expression.compile(source);
+        } catch (ExpressionException e) {
+            List<Component> lines = new ArrayList<>();
+            lines.add(error(e.getMessage() + " (column " + (e.position() + 1) + ")"));
+            int at = Math.max(0, Math.min(e.position(), source.length()));
+            lines.add(Component.literal(" " + source.substring(0, at)).withStyle(ChatFormatting.GRAY)
+                    .append(Component.literal(at < source.length() ? source.substring(at) : "⟵").withStyle(ChatFormatting.RED, ChatFormatting.UNDERLINE)));
+            return lines;
+        }
+        if (minecraft.level == null || minecraft.player == null) {
+            return List.of(error("Join a world first."));
+        }
+        try {
+            Object value = expression.evaluate(new GameEnvironment(minecraft, MusicDirector.get().structures().snapshot()));
+            Object shown = value instanceof Double d ? format(d) : value instanceof String s ? "'" + s + "'" : value;
+            return List.of(Component.literal(source + " = ").withStyle(ChatFormatting.GRAY)
+                    .append(Component.literal(String.valueOf(shown)).withStyle(valueColor(shown))));
+        } catch (RuntimeException e) {
+            return List.of(error("Evaluation failed: " + e));
+        }
+    }
+
+    /** {@code /blocksong help}: commands, variables and functions. */
+    public static List<Component> help() {
+        List<Component> lines = new ArrayList<>();
+        lines.add(header("help"));
+        lines.add(Component.literal("/blocksong status | tracks | vars | eval <expression>").withStyle(ChatFormatting.WHITE));
+        lines.add(label("Tracks: ").append(Component.literal("assets/<namespace>/blocksong/tracks/<name>.json in a resource pack").withStyle(ChatFormatting.GRAY)));
+        lines.add(label("Operators: ").append(Component.literal("&& || ! (and or not)  == != < <= > >=  + - * / %  a ? b : c").withStyle(ChatFormatting.GRAY)));
+        lines.add(label("Functions:"));
+        for (String f : Expression.functionSignatures()) {
+            lines.add(Component.literal("  " + f).withStyle(ChatFormatting.GRAY));
+        }
+        lines.add(label("Variables:"));
+        for (Variable v : Variable.values()) {
+            lines.add(Component.literal("  " + v.scriptName()).withStyle(ChatFormatting.WHITE)
+                    .append(Component.literal(" (" + v.type() + ") " + v.description()).withStyle(ChatFormatting.GRAY)));
+        }
+        return lines;
+    }
+
+    private static MutableComponent header(String title) {
+        return Component.literal("[BlockSong] ").withStyle(ChatFormatting.GOLD).append(Component.literal(title).withStyle(ChatFormatting.YELLOW));
+    }
+
+    private static MutableComponent label(String text) {
+        return Component.literal(text).withStyle(ChatFormatting.AQUA);
+    }
+
+    private static MutableComponent error(String text) {
+        return Component.literal("[BlockSong] ").withStyle(ChatFormatting.GOLD).append(Component.literal(text).withStyle(ChatFormatting.RED));
+    }
+
+    private static String format(double d) {
+        return d == Math.rint(d) && Math.abs(d) < 1e15 ? String.valueOf((long) d) : String.format(Locale.ROOT, "%.2f", d);
+    }
+
+    private static ChatFormatting valueColor(Object value) {
+        if (value instanceof Boolean b) {
+            return b ? ChatFormatting.GREEN : ChatFormatting.RED;
+        }
+        return ChatFormatting.WHITE;
+    }
+}

@@ -1,0 +1,112 @@
+# Writing BlockSong music rules
+
+BlockSong decides what to play from **track files** in resource packs. Each track says *when* it may
+play and *what* it plays. Every quarter second all tracks are tested from the highest `priority` down;
+the first one whose condition holds plays. When nothing matches, BlockSong steps aside and vanilla
+music plays as usual.
+
+## Where files go
+
+```
+my_music_pack/
+  pack.mcmeta
+  assets/
+    mymusic/                         <- your namespace
+      blocksong/tracks/
+        ocean_night.json             <- track id: mymusic:ocean_night
+        caves/deep.json              <- track id: mymusic:caves/deep
+      sounds/
+        ocean_night.ogg              <- sound id: mymusic:ocean_night
+```
+
+- Audio must be **Ogg Vorbis** (`.ogg`). Any sample rate, mono or stereo. Loops are gapless.
+- A sound id works like in vanilla `sounds.json`: `mymusic:ocean_night` means
+  `assets/mymusic/sounds/ocean_night.ogg`. Vanilla music works too: `minecraft:music/game/calm1`.
+- A file in a higher resource pack **replaces** the file at the same path in a lower one. To switch a
+  track off, override it with `{"enabled": false}`.
+- Changes apply with **F3+T**. Errors are shown in chat; `/blocksong status` lists them.
+- BlockSong ships a built-in pack **"BlockSong Examples"** (Options → Resource Packs) with the files
+  in `common/src/main/resources/resourcepacks/examples`, a good starting point.
+
+## Track file
+
+```json
+{
+  "priority": 50,
+  "when": "in_biome('#minecraft:is_ocean') && !is_day",
+  "music": "mymusic:ocean_night",
+  "volume": 0.9,
+  "fade_in": 3,
+  "fade_out": 2
+}
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `when` | yes | Condition, a string or a list of strings that must all be true. `"true"` always matches. |
+| `music` | one of | Sound id to play. |
+| `layers` | one of | Several sounds that play together, in sync: `["a:x", {"sound": "a:y", "volume": 0.5}]`. All stems should have the same length. |
+| `priority` | no | Whole number, default `0`. Higher wins. |
+| `volume` | no | `0`–`1`, default `1`. |
+| `fade_in` / `fade_out` | no | Seconds, default `2`. `fade_out` is used when this track stops or is replaced. |
+| `enabled` | no | `false` hides the track (useful to override a track from another pack). |
+
+To avoid flickering at biome borders, a new winner must hold for **1 second** before the music changes.
+
+## Conditions
+
+Operators: `&&` `||` `!` (or `and` `or` `not`), `==` `!=` `<` `<=` `>` `>=`, `+` `-` `*` `/` `%`,
+parentheses and `condition ? a : b`. Strings use `'single'` or `"double"` quotes.
+
+Ids may leave out `minecraft:`. Where tags are allowed, write them with `#`, e.g. `'#minecraft:is_forest'`.
+
+### Variables
+
+| Variable | Type | Meaning |
+| --- | --- | --- |
+| `x` `y` `z` | number | Player position |
+| `time` | number | Time of day, 0–23999 (0 sunrise, 6000 noon, 12000 sunset, 18000 midnight) |
+| `is_day` / `is_night` | boolean | The sky is bright / dark (both false where there's no day cycle, e.g. the Nether) |
+| `raining` / `thundering` | boolean | Weather in the dimension |
+| `rain_here` / `snow_here` | boolean | Rain / snow falls where the player stands |
+| `sky_visible` | boolean | Nothing solid above the player's head |
+| `sky_light` / `block_light` | number | Light level at the player's head, 0–15 |
+| `underwater` / `in_lava` | boolean | Player's head in water / player in lava |
+| `dimension` / `biome` | string | Ids, e.g. `biome == 'plains'` |
+| `boss_active` | boolean | A boss bar is shown |
+| `boss_music` | boolean | A shown boss bar asks for boss music (Ender Dragon) |
+| `structures_known` | boolean | Structure data is available (singleplayer) |
+
+### Functions
+
+| Function | Meaning |
+| --- | --- |
+| `in_biome(id, ...)` | Player is in one of these biomes (ids or `#tags`) |
+| `in_dimension(id, ...)` | Player is in one of these dimensions |
+| `in_structure(id, ...)` | Player is inside one of these structures (ids or `#tags`). **Singleplayer only** for now: on servers it is always false |
+| `entity_nearby(id, radius)` | An entity of this type or `#tag` is within `radius` blocks (1–128) |
+| `entity_count(id, radius)` | How many such entities are within `radius` blocks |
+| `boss(id, ...)` | A boss bar of this entity is shown, e.g. `boss('wither')`; `boss('raid')` for raids |
+| `between(v, min, max)` | `min <= v <= max` |
+| `min(a, b, ...)` `max(a, b, ...)` `clamp(v, min, max)` `abs(v)` | Math |
+
+### Examples
+
+```text
+in_dimension('the_nether') && in_biome('soul_sand_valley')
+!sky_visible && y < 0
+in_structure('#minecraft:village') && is_day
+entity_count('#minecraft:raiders', 64) >= 3 || boss('raid')
+entity_nearby('warden', 48)
+underwater && between(time, 13000, 23000)
+```
+
+## Debugging in game
+
+| Command | Shows |
+| --- | --- |
+| `/blocksong status` | What plays, engine state, structures here, load errors |
+| `/blocksong tracks` | Every track by priority, ✔ if its condition holds right now |
+| `/blocksong vars` | Current value of every variable |
+| `/blocksong eval <expression>` | Evaluates any expression now, e.g. `/blocksong eval in_biome('#minecraft:is_ocean')` |
+| `/blocksong help` | All functions and variables |

@@ -6,6 +6,9 @@ import net.minecraft.client.Minecraft;
 
 /** Client-side entry points, called by each loader's glue code. */
 public final class BlockSongClient {
+    /** Built-in resource pack with example tracks, at {@code resourcepacks/examples} in the mod jar. */
+    public static final String EXAMPLES_PACK = "examples";
+
     private BlockSongClient() {
     }
 

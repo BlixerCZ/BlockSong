@@ -1,0 +1,7 @@
+{
+  "priority": 10000,
+  "when": "true",
+  "music": "blocksong:example/day",
+  "fade_in": 0,
+  "fade_out": 0.5
+}

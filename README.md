@@ -4,8 +4,10 @@ Dynamic music for Minecraft in the spirit of Terraria: what plays depends on the
 weather, time of day, location and nearby entities. Planned: user-defined rules (JSON in resource
 packs) and multi-layer tracks whose stems fade in and out with the environment.
 
-**Current state (0.1.0):** Fabric 26.2, client-only. The audio engine plays one hardcoded test loop
-whenever the player is in a world and keeps vanilla music silent meanwhile.
+**Current state:** Fabric 26.2, client-only. Music is chosen by track files in resource packs (JSON with
+a small condition language, see [docs/SCRIPTING.md](docs/SCRIPTING.md)); when no track matches, vanilla
+music plays. A built-in "BlockSong Examples" resource pack has rules for day, night, caves, the Deep Dark,
+the Warden and bosses, with synthesized test loops.
 
 ## Requirements
 
@@ -21,7 +23,8 @@ whenever the player is in a world and keeps vanilla music silent meanwhile.
 | --- | --- |
 | `./gradlew build` | Builds `fabric/build/libs/blocksong-fabric-26.2-<version>.jar` |
 | `./gradlew :fabric:runClient` | Starts a dev client with the mod |
-| `./gradlew :fabric:runClientGameTest` | Automated in-game test (creates a world, checks the music pipeline) |
+| `./gradlew :common:test` | Unit tests of the script language and track parser |
+| `./gradlew :fabric:runClientGameTest` | Automated in-game test (creates a world, checks loading, track choice, switching, audio) |
 
 ## Project layout
 
@@ -29,10 +32,15 @@ whenever the player is in a world and keeps vanilla music silent meanwhile.
 build-logic/   shared Gradle conventions (multiloader-common, multiloader-loader)
 common/        loader-independent code, compiled against plain vanilla Minecraft (NeoForm)
   audio/       software mixer + OpenAL streaming output (no Minecraft classes)
-  music/       MusicDirector (picks what plays), MusicTrack, BuiltinTracks
-  mixin/       mixins into vanilla classes (MusicManager, SoundEngine)
+  script/      track files: TrackParser, TrackLibrary (resource reload listener)
+  script/expr/ condition language: lexer, parser, type-checking compiler (no Minecraft classes)
+  music/       MusicDirector (picks what plays), GameEnvironment (game state for conditions),
+               StructureTracker (asks the integrated server which structures the player is in)
+  debug/       output of the /blocksong command
+  mixin/       mixins into vanilla classes (MusicManager, SoundEngine, BossHealthOverlay)
   platform/    Platform service interface implemented by each loader
-fabric/        Fabric entrypoint, Fabric Platform implementation, client gametest
+  resources/resourcepacks/examples/   built-in example pack (tracks + .ogg loops)
+fabric/        Fabric entrypoint (tick, reload listener, built-in pack, /blocksong), client gametest
 ```
 
 The loader projects compile `common`'s sources into their own jar, so each release jar is
@@ -54,11 +62,12 @@ the engine destroys it (F3+T, device change, quit) and restarts it afterwards; p
    `neoforge/build.gradle`), and `include('neoforge')` in `settings.gradle`.
 2. Add `neoforge_version` and `neoforge_loader_version_range` to `gradle.properties` and to `expandProps`
    in `multiloader-common.gradle`.
-3. Implement `Platform` for NeoForge, register it in `META-INF/services`, call `BlockSongClient.init()`
-   and `BlockSongClient.tick()` from a client tick event, and add `META-INF/neoforge.mods.toml` that
-   references `blocksong.mixins.json`.
+3. Implement `Platform` for NeoForge, register it in `META-INF/services`, add `META-INF/neoforge.mods.toml`
+   that references `blocksong.mixins.json`, and mirror `BlockSongFabricClient`: call `BlockSongClient.init()`
+   and `BlockSongClient.tick()`, register `TrackLibrary` as a client reload listener, add the
+   `resourcepacks/examples` pack (AddPackFindersEvent) and the `/blocksong` client command.
 
-## Test track
+## Example audio
 
-`common/src/main/resources/assets/blocksong/music/test_loop.ogg` is a synthesized 4-bar loop
-(Am-F-C-G, 90 BPM, 48 kHz stereo, exactly 512 000 frames) made for this project, so it can be shipped freely.
+The loops in `resourcepacks/examples/assets/blocksong/sounds/example/` (day, night, cave, deep_dark,
+danger) were synthesized for this project, so they can be shipped freely.

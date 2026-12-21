@@ -1,0 +1,6 @@
+{
+  "priority": 10,
+  "when": "in_dimension('overworld') && !sky_visible && y < 50",
+  "music": "blocksong:example/cave",
+  "fade_in": 3
+}

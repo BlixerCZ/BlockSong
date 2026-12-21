@@ -16,6 +16,21 @@ dependencies {
     // Every supported loader ships Fabric's Mixin fork and MixinExtras, so common may use both.
     compileOnly("net.fabricmc:sponge-mixin:${sponge_mixin_version}")
     compileOnly(annotationProcessor("io.github.llamalad7:mixinextras-common:${mixinextras_version}"))
+
+    // Unit tests for the Minecraft-independent parts (script language, track parsing).
+    testImplementation(platform("org.junit:junit-bom:${junit_version}"))
+    testImplementation('org.junit.jupiter:junit-jupiter')
+    testRuntimeOnly('org.junit.platform:junit-platform-launcher')
+    // Minecraft ships Gson at runtime; plain unit tests need it explicitly (same version as Minecraft).
+    testRuntimeOnly("com.google.code.gson:gson:${gson_version}")
+}
+
+tasks.named('test', Test) {
+    useJUnitPlatform()
+    testLogging {
+        events 'failed'
+        exceptionFormat 'full'
+    }
 }
 
 configurations {

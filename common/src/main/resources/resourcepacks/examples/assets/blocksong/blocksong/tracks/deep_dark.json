@@ -1,0 +1,6 @@
+{
+  "priority": 50,
+  "when": "in_biome('deep_dark') || in_structure('ancient_city')",
+  "music": "blocksong:example/deep_dark",
+  "fade_in": 4
+}

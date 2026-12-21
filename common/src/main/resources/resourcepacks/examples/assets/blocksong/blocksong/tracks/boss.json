@@ -1,0 +1,7 @@
+{
+  "priority": 200,
+  "when": "boss_music || boss('wither')",
+  "music": "blocksong:example/danger",
+  "fade_in": 1,
+  "fade_out": 4
+}

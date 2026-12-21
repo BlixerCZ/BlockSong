@@ -1,0 +1,24 @@
+package dev.blocksong.script.expr;
+
+import java.util.List;
+
+/** The game state an expression is evaluated against. */
+public interface Environment {
+    boolean flag(Variable variable);
+
+    double number(Variable variable);
+
+    String text(Variable variable);
+
+    boolean inBiome(List<IdPattern> biomes);
+
+    boolean inDimension(List<IdPattern> dimensions);
+
+    boolean inStructure(List<IdPattern> structures);
+
+    /** Number of entities matching {@code type} within {@code radius} blocks of the player, the player excluded. */
+    int entityCount(IdPattern type, double radius);
+
+    /** True if a boss bar of one of these entities (or events, e.g. {@code minecraft:raid}) is shown. */
+    boolean bossBar(List<IdPattern> bosses);
+}
