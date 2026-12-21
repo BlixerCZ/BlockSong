@@ -45,6 +45,19 @@ public final class BlockSongDebug {
         }
         lines.add(label("Engine: ").append(Component.literal(String.format(Locale.ROOT, "%s, %d voice(s), level %.2f, %d underrun(s)",
                 stats.outputRunning() ? "running" : "stopped", stats.voices(), stats.peak(), stats.underruns())).withStyle(ChatFormatting.WHITE)));
+        if (director.isLoading()) {
+            lines.add(label("Loading: ").append(Component.literal("sound files of " + (current != null ? current.id() : "?")).withStyle(ChatFormatting.YELLOW)));
+        }
+        MusicDirector.Performance perf = director.performance();
+        lines.add(label("Main thread: ").append(Component.literal(String.format(Locale.ROOT,
+                "tick avg %.1f µs, max %.1f µs; conditions avg %.1f µs, max %.1f µs (last 10 s)",
+                perf.tick().avgMicros(), perf.tick().maxMicros(), perf.evaluation().avgMicros(), perf.evaluation().maxMicros()))
+                .withStyle(ChatFormatting.WHITE)));
+        if (perf.lastLoad() != null) {
+            MusicDirector.LoadInfo load = perf.lastLoad();
+            lines.add(label("Last load: ").append(Component.literal(String.format(Locale.ROOT, "%s, %.1f ms, %d kB on '%s'",
+                    load.trackId(), load.millis(), load.bytes() / 1024, load.thread())).withStyle(ChatFormatting.WHITE)));
+        }
         StructureTracker.Snapshot structures = director.structures().snapshot();
         lines.add(label("Structures: ").append(Component.literal(!structures.available()
                 ? "unknown (multiplayer)"

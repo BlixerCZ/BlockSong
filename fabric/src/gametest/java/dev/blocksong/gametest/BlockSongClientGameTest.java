@@ -46,6 +46,20 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
             check(stats.outputRunning() && stats.peak() > 0.01f, "music must be audible: " + stats);
             check(context.computeOnClient(m -> m.getMusicManager().getCurrentMusicTranslationKey()) == null, "vanilla music must not play");
 
+            MusicDirector.Performance perf = context.computeOnClient(m -> director.performance());
+            log("performance: " + perf);
+            check(perf.lastLoad() != null && perf.lastLoad().thread().equals("BlockSong Loader"),
+                    "sound files must be loaded on the loader thread: " + perf.lastLoad());
+            check(perf.tick().samples() > 0 && perf.tick().avgMicros() < 500,
+                    "BlockSong must stay cheap on the client thread: " + perf.tick());
+            context.waitTicks(210); // let the 10 s statistics window fill with steady-state ticks
+            MusicDirector.Performance steady = context.computeOnClient(m -> director.performance());
+            log("steady performance: " + steady);
+            check(steady.tick().avgMicros() < 100, "steady-state cost must stay under 0.1 ms per tick: " + steady.tick());
+            String status = context.computeOnClient(m -> text(BlockSongDebug.status(m)));
+            check(status.contains("Main thread: tick avg") && status.contains("on 'BlockSong Loader'"),
+                    "/blocksong status must show performance: " + status);
+
             String eval = context.computeOnClient(m -> text(BlockSongDebug.eval(m, "in_dimension('overworld') && is_day && structures_known")));
             check(eval.endsWith("= true"), "/blocksong eval must report true, got: " + eval);
             String evalError = context.computeOnClient(m -> text(BlockSongDebug.eval(m, "is_day &&")));

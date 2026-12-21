@@ -1,6 +1,7 @@
 package dev.blocksong.audio;
 
 import dev.blocksong.BlockSong;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -39,32 +40,79 @@ public final class MusicEngine {
         static final Stats STOPPED = new Stats(false, 0, 0f, 0);
     }
 
-    /** One stream to play: the encoded Ogg Vorbis file and its starting gain. */
+    /** One stream to play: the encoded Ogg Vorbis file and its gain. */
     public record Stream(String name, byte[] oggData, float gain, boolean loop) {
     }
 
     /**
-     * Starts playing all streams together, sample-aligned, under {@code key}, fading in over
-     * {@code fadeInMs}. Streams that cannot be decoded are skipped and logged.
+     * Streams opened and ready to play. Preparing parses the Ogg headers, so do it off the client
+     * thread. Hand it to {@link #play} or {@link #close} it.
      */
-    public void play(Object key, List<Stream> streams, int fadeInMs) {
+    public static final class Prepared implements AutoCloseable {
+        private final List<Voice> voices;
+        private final float[] gains;
+        private boolean consumed;
+
+        private Prepared(List<Voice> voices, float[] gains) {
+            this.voices = voices;
+            this.gains = gains;
+        }
+
+        public boolean isEmpty() {
+            return voices.isEmpty();
+        }
+
+        @Override
+        public synchronized void close() {
+            if (!consumed) {
+                consumed = true;
+                voices.forEach(Voice::close);
+            }
+        }
+
+        private synchronized List<Voice> take() {
+            if (consumed) {
+                throw new IllegalStateException("Prepared streams already used or closed");
+            }
+            consumed = true;
+            return voices;
+        }
+    }
+
+    /**
+     * Opens decoders for the streams. Safe on any thread. Streams that cannot be decoded are skipped
+     * and logged.
+     */
+    public static Prepared prepare(List<Stream> streams) {
         List<Voice> voices = new ArrayList<>(streams.size());
+        List<Float> gains = new ArrayList<>(streams.size());
         for (Stream s : streams) {
             try {
-                Voice voice = new Voice(OggDecoder.open(s.oggData()), s.loop(), SAMPLE_RATE);
-                voices.add(voice);
+                voices.add(new Voice(OggDecoder.open(s.oggData()), s.loop(), SAMPLE_RATE));
+                gains.add(s.gain());
             } catch (IOException e) {
                 BlockSong.LOGGER.error("Cannot play {}: {}", s.name(), e.getMessage());
             }
         }
-        if (voices.isEmpty()) {
-            return;
+        float[] g = new float[gains.size()];
+        for (int i = 0; i < g.length; i++) {
+            g[i] = gains.get(i);
         }
-        float[] gains = new float[voices.size()];
-        for (int i = 0; i < gains.length; i++) {
-            gains[i] = streams.get(i).gain();
-        }
+        return new Prepared(List.copyOf(voices), g);
+    }
+
+    /**
+     * Starts the prepared streams together, sample-aligned, under {@code key}, fading in over
+     * {@code fadeInMs}. If {@code replaces} is not null, that playback fades out over {@code fadeOutMs}
+     * starting on the very same frame, so a crossfade has no gap.
+     */
+    public void play(Object key, Prepared prepared, int fadeInMs, @Nullable Object replaces, int fadeOutMs) {
+        List<Voice> voices = prepared.take();
+        float[] gains = prepared.gains;
         commands.add(m -> {
+            if (replaces != null) {
+                m.fadeOutGroup(replaces, m.msToFrames(fadeOutMs));
+            }
             int frames = m.msToFrames(fadeInMs);
             for (int i = 0; i < voices.size(); i++) {
                 voices.get(i).fadeTo(gains[i], frames, false);

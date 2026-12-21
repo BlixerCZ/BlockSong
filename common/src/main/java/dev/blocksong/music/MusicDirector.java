@@ -2,6 +2,7 @@ package dev.blocksong.music;
 
 import dev.blocksong.BlockSong;
 import dev.blocksong.audio.MusicEngine;
+import dev.blocksong.perf.TimingWindow;
 import dev.blocksong.script.TrackDefinition;
 import dev.blocksong.script.TrackLibrary;
 import net.minecraft.ChatFormatting;
@@ -9,7 +10,10 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.Resource;
+import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.profiling.Profiler;
+import net.minecraft.util.profiling.ProfilerFiller;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -19,6 +23,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Picks the track to play from the loaded scripts and tells the {@link MusicEngine}.
@@ -27,25 +35,64 @@ import java.util.Set;
  * the first whose condition holds wins. A different winner must hold for {@value #SWITCH_DELAY_TICKS}
  * ticks before the music changes, so walking along a biome border doesn't flip the music back and
  * forth. When no track matches, BlockSong steps aside and vanilla music plays.
+ *
+ * <p>Sound files are read and opened on a background thread; the old track keeps playing until the
+ * new one is ready, then both crossfade on the same audio frame.
  */
 public final class MusicDirector {
     public static final int EVAL_INTERVAL_TICKS = 5;
     public static final int SWITCH_DELAY_TICKS = 20;
+    /** Timing statistics cover the last 10 seconds. */
+    private static final int STATS_TICKS = 200;
 
     private static final MusicDirector INSTANCE = new MusicDirector();
 
     private final MusicEngine engine = new MusicEngine();
     private final StructureTracker structures = new StructureTracker();
     private final Set<String> reportedRuntimeErrors = new HashSet<>();
+    private final ExecutorService loader = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "BlockSong Loader");
+        t.setDaemon(true);
+        return t;
+    });
 
+    /** The track chosen by the scripts (may still be loading). */
     private @Nullable TrackDefinition current;
+    /** The track whose audio is actually playing, under {@link #currentPlayback}. */
+    private @Nullable TrackDefinition playing;
     private @Nullable Object currentPlayback;
+    private @Nullable Load loading;
     private @Nullable TrackDefinition pending;
     private long pendingSince;
     private long ticks;
     private int seenGeneration = -1;
     private int reportedGeneration = -1;
     private float lastVolume = -1f;
+
+    private final TimingWindow tickTimes = new TimingWindow(STATS_TICKS);
+    private final TimingWindow evaluationTimes = new TimingWindow(STATS_TICKS / EVAL_INTERVAL_TICKS);
+    private volatile @Nullable LoadInfo lastLoad;
+
+    private record Load(TrackDefinition track, CompletableFuture<LoadResult> result) {
+    }
+
+    private record LoadResult(MusicEngine.Prepared prepared, LoadInfo info) {
+    }
+
+    /**
+     * How the last track was loaded.
+     *
+     * @param trackId track id
+     * @param millis  time to read and open its sound files
+     * @param bytes   size of the sound files
+     * @param thread  thread that did the work
+     */
+    public record LoadInfo(String trackId, double millis, long bytes, String thread) {
+    }
+
+    /** Main-thread cost of BlockSong over the last 10 seconds, and the last track load. */
+    public record Performance(TimingWindow.Summary tick, TimingWindow.Summary evaluation, @Nullable LoadInfo lastLoad) {
+    }
 
     private MusicDirector() {
     }
@@ -76,15 +123,39 @@ public final class MusicDirector {
         return pending;
     }
 
+    /** True while the sound files of the current track are being loaded. */
+    public boolean isLoading() {
+        return loading != null;
+    }
+
+    public Performance performance() {
+        return new Performance(tickTimes.summary(), evaluationTimes.summary(), lastLoad);
+    }
+
     /** Called at the end of every client tick. */
     public void tick(Minecraft minecraft) {
+        long start = System.nanoTime();
+        ProfilerFiller profiler = Profiler.get();
+        profiler.push("blocksong");
+        try {
+            tickInternal(minecraft, profiler);
+        } finally {
+            profiler.pop();
+            tickTimes.add(System.nanoTime() - start);
+        }
+    }
+
+    private void tickInternal(Minecraft minecraft, ProfilerFiller profiler) {
         ticks++;
         float volume = minecraft.options.getFinalSoundSourceVolume(SoundSource.MUSIC);
         if (volume != lastVolume) {
             engine.setVolume(volume);
             lastVolume = volume;
         }
+        profiler.push("structures");
         structures.tick(minecraft);
+        profiler.pop();
+        finishLoading();
 
         if (minecraft.level == null || minecraft.player == null) {
             pending = null;
@@ -102,9 +173,17 @@ public final class MusicDirector {
         }
         seenGeneration = library.generation();
 
+        profiler.push("evaluate");
+        long evalStart = System.nanoTime();
         TrackDefinition best = select(library.tracks(), new GameEnvironment(minecraft, structures.snapshot()));
+        evaluationTimes.add(System.nanoTime() - evalStart);
+        profiler.pop();
+
         if (sameTrack(best, current)) {
-            current = best; // a reload may have changed e.g. the priority; keep the music going
+            if (current == playing) {
+                playing = best; // a reload may have changed e.g. the priority; keep the music going
+            }
+            current = best;
             pending = null;
             return;
         }
@@ -153,14 +232,15 @@ public final class MusicDirector {
 
     private void switchTo(Minecraft minecraft, @Nullable TrackDefinition track) {
         boolean wasActive = isActive();
-        if (currentPlayback != null) {
-            float fadeOut = current != null ? current.fadeOut() : 0f;
-            engine.stop(currentPlayback, seconds(fadeOut));
-            currentPlayback = null;
-        }
+        cancelLoading();
         current = track;
         pending = null;
         if (track == null) {
+            if (currentPlayback != null) {
+                engine.stop(currentPlayback, fadeOutMs());
+                currentPlayback = null;
+                playing = null;
+            }
             BlockSong.LOGGER.debug("No track matches, handing music back to vanilla");
             return;
         }
@@ -168,27 +248,80 @@ public final class MusicDirector {
             // Take over from vanilla: stop whatever MusicManager is playing (e.g. menu music).
             minecraft.getMusicManager().stopPlaying();
         }
+        ResourceManager resources = minecraft.getResourceManager();
+        loading = new Load(track, CompletableFuture.supplyAsync(() -> load(resources, track), loader));
+    }
 
-        List<MusicEngine.Stream> streams = new ArrayList<>();
-        for (TrackDefinition.Layer layer : track.layers()) {
-            byte[] data = readSound(minecraft, layer);
-            if (data != null) {
-                streams.add(new MusicEngine.Stream(layer.sound(), data, layer.volume() * track.volume(), true));
-            }
+    /** Starts the loaded track, crossfading from the one playing. Called every tick on the client thread. */
+    private void finishLoading() {
+        Load load = loading;
+        if (load == null || !load.result().isDone()) {
+            return;
         }
+        loading = null;
+        LoadResult result;
+        try {
+            result = load.result().join();
+        } catch (CompletionException e) {
+            BlockSong.LOGGER.error("Loading track {} failed", load.track().id(), e.getCause());
+            result = null;
+        }
+        if (result == null || result.prepared().isEmpty()) {
+            if (result != null) {
+                result.prepared().close();
+            }
+            if (currentPlayback != null) {
+                engine.stop(currentPlayback, fadeOutMs());
+                currentPlayback = null;
+                playing = null;
+            }
+            return;
+        }
+        lastLoad = result.info();
         Object playback = new Object();
-        engine.play(playback, streams, seconds(track.fadeIn()));
+        engine.play(playback, result.prepared(), seconds(load.track().fadeIn()), currentPlayback, fadeOutMs());
         currentPlayback = playback;
-        BlockSong.LOGGER.info("Now playing {} (priority {}, from {})", track.id(), track.priority(), track.source());
+        playing = load.track();
+        BlockSong.LOGGER.info("Now playing {} (priority {}, from {}; loaded in {} ms)", playing.id(), playing.priority(), playing.source(),
+                String.format(java.util.Locale.ROOT, "%.1f", result.info().millis()));
+    }
+
+    /** Drops a load that is no longer wanted; its decoders are freed once it completes. */
+    private void cancelLoading() {
+        if (loading != null) {
+            loading.result().thenAccept(result -> result.prepared().close());
+            loading = null;
+        }
+    }
+
+    private int fadeOutMs() {
+        return playing != null ? seconds(playing.fadeOut()) : 0;
     }
 
     private static int seconds(float s) {
         return Math.round(s * 1000f);
     }
 
-    private static byte @Nullable [] readSound(Minecraft minecraft, TrackDefinition.Layer layer) {
+    /** Reads and opens a track's sound files. Runs on the loader thread. */
+    private static LoadResult load(ResourceManager resources, TrackDefinition track) {
+        long start = System.nanoTime();
+        long bytes = 0;
+        List<MusicEngine.Stream> streams = new ArrayList<>();
+        for (TrackDefinition.Layer layer : track.layers()) {
+            byte[] data = readSound(resources, layer);
+            if (data != null) {
+                bytes += data.length;
+                streams.add(new MusicEngine.Stream(layer.sound(), data, layer.volume() * track.volume(), true));
+            }
+        }
+        MusicEngine.Prepared prepared = MusicEngine.prepare(streams);
+        LoadInfo info = new LoadInfo(track.id(), (System.nanoTime() - start) / 1e6, bytes, Thread.currentThread().getName());
+        return new LoadResult(prepared, info);
+    }
+
+    private static byte @Nullable [] readSound(ResourceManager resources, TrackDefinition.Layer layer) {
         Identifier file = Identifier.fromNamespaceAndPath(layer.namespace(), layer.filePath());
-        Optional<Resource> resource = minecraft.getResourceManager().getResource(file);
+        Optional<Resource> resource = resources.getResource(file);
         if (resource.isEmpty()) {
             BlockSong.LOGGER.error("Sound file {} not found in any resource pack", file);
             return null;
