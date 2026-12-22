@@ -1,5 +1,5 @@
 // NeoForge for Minecraft 1.21.1. Shares the code and resources of :common, except for what depends on the
-// Minecraft version (package dev.blocksong.version), which it has its own copy of.
+// Minecraft version (package net.blixercz.blocksong.version), which it has its own copy of.
 plugins {
     id 'multiloader-common'
     id 'net.neoforged.moddev'
@@ -26,9 +26,9 @@ def sharedJava = shareSources('sharedJava', "$common/src/main/java", 'generated/
 def sharedTestJava = shareSources('sharedTestJava', "$common/src/test/java", 'generated/sharedTestJava') { it }
 // The in-game test uses Fabric's gametest API, which src/gametest has a stand-in for.
 def sharedGametestJava = shareSources('sharedGametestJava', "$fabricGametest/java", 'generated/sharedGametestJava') {
-    it.replaceAll(/net\.fabricmc\.fabric\.api\.client\.gametest\.v1\.(context\.|world\.)?/, 'dev.blocksong.gametest.harness.')
+    it.replaceAll(/net\.fabricmc\.fabric\.api\.client\.gametest\.v1\.(context\.|world\.)?/, 'net.blixercz.blocksong.gametest.harness.')
 }
-sharedJava.configure { exclude('dev/blocksong/version/**') }
+sharedJava.configure { exclude('net/blixercz/blocksong/version/**') }
 sharedGametestJava.configure { exclude('**/TestVersion.java') }
 
 def sharedGametestResources = tasks.register('sharedGametestResources', Sync) {

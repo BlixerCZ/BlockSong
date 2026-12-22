@@ -1,7 +1,7 @@
 {
   "required": true,
   "minVersion": "0.8",
-  "package": "dev.blocksong.mixin",
+  "package": "net.blixercz.blocksong.mixin",
   "compatibilityLevel": "JAVA_${java_version}",
   "mixins": [],
   "client": [

@@ -6,7 +6,7 @@
     "environment": "client",
     "entrypoints": {
         "fabric-client-gametest": [
-            "dev.blocksong.gametest.BlockSongClientGameTest"
+            "net.blixercz.blocksong.gametest.BlockSongClientGameTest"
         ]
     },
     "depends": {

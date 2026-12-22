@@ -55,6 +55,7 @@ common/        loader-independent code, compiled against plain vanilla Minecraft
   mixin/       mixins that fit every Minecraft version
   version/     everything that depends on the Minecraft version: Game (calls) and version/mixin
   platform/    Platform service interface implemented by each loader
+  resources/assets/blocksong/icon.png mod icon for both versions (placeholder, 128x128)
   resources/resourcepacks/examples/   built-in example pack (tracks + .ogg loops)
 fabric/        Fabric entrypoint (tick, reload listener, built-in pack, /blocksong), client gametest
 neoforge-1.21.1/   NeoForge entrypoint, its own version/ package for Minecraft 1.21.1
@@ -88,7 +89,7 @@ answer is only counted again when the player has moved to another block or somet
 
 `common` is written for Minecraft 26.2. `neoforge-1.21.1` copies its sources (task `sharedJava`), renames
 what only has another name there (`Identifier` is `ResourceLocation`) and replaces the package
-`dev.blocksong.version` with its own. So a new feature is written once; only when it calls something that
+`net.blixercz.blocksong.version` with its own. So a new feature is written once; only when it calls something that
 differs between the versions does it need a method in both `Game` classes. The unit tests and the in-game
 test are shared the same way, and the in-game test uses the finished NeoForge jar.
 
