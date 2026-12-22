@@ -1,0 +1,5 @@
+{
+  "priority": 500,
+  "when": "in_dimension('the_end') && !advancement('end/kill_dragon')",
+  "music": "blocksong:example/predragon"
+}
