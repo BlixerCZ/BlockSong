@@ -20,9 +20,12 @@ import org.jspecify.annotations.Nullable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -39,6 +42,9 @@ import java.util.concurrent.Executors;
  *
  * <p>Sound files are read and opened on a background thread; the old track keeps playing until the
  * new one is ready, then both crossfade on the same audio frame.
+ *
+ * <p>A track with several songs or a delay between them plays one song at a time; the next one is loaded
+ * shortly before the current one ends.
  *
  * <p>While the player can hear a jukebox, the music is paused. Tracks are still chosen meanwhile, so
  * the right one comes back afterwards.
@@ -71,6 +77,13 @@ public final class MusicDirector {
     private @Nullable TrackDefinition playing;
     private @Nullable Object currentPlayback;
     private @Nullable Load loading;
+    /** The song that follows in the current playback, while its files are being loaded. */
+    private @Nullable Load loadingNext;
+    /** The last song number requested for the current playback, see {@link MusicEngine#cycleNeedingNext}. */
+    private int requestedCycle;
+    private final Random random = new Random();
+    /** Remembered per track id, so coming back to a place starts with another song. */
+    private final Map<String, Rotation> rotations = new HashMap<>();
     private @Nullable TrackDefinition pending;
     private long pendingSince;
     private long ticks;
@@ -85,6 +98,9 @@ public final class MusicDirector {
     private volatile @Nullable LoadInfo lastLoad;
 
     private record Load(TrackDefinition track, CompletableFuture<LoadResult> result) {
+    }
+
+    private record Rotation(List<TrackDefinition.Song> songs, SongPicker picker) {
     }
 
     private record LoadResult(MusicEngine.Prepared prepared, LoadInfo info) {
@@ -169,6 +185,7 @@ public final class MusicDirector {
         structures.tick(minecraft);
         profiler.pop();
         finishLoading();
+        continuePlayback(minecraft);
 
         if (minecraft.level == null || minecraft.player == null) {
             pending = null;
@@ -272,9 +289,7 @@ public final class MusicDirector {
         pending = null;
         if (track == null) {
             if (currentPlayback != null) {
-                engine.stop(currentPlayback, fadeOutMs());
-                currentPlayback = null;
-                playing = null;
+                stopPlayback();
             }
             BlockSong.LOGGER.debug("No track matches, handing music back to vanilla");
             return;
@@ -283,8 +298,68 @@ public final class MusicDirector {
             // Take over from vanilla: stop whatever MusicManager is playing (e.g. menu music).
             minecraft.getMusicManager().stopPlaying();
         }
+        loading = startLoading(minecraft, track);
+    }
+
+    /** Starts loading the track's next song. If none of its files can be played, tries the other songs. */
+    private Load startLoading(Minecraft minecraft, TrackDefinition track) {
+        Rotation rotation = rotations.get(track.id());
+        if (rotation == null || !rotation.songs().equals(track.songs())) {
+            rotation = new Rotation(track.songs(), new SongPicker(track.songs().size(), random));
+            rotations.put(track.id(), rotation);
+        }
+        List<TrackDefinition.Song> candidates = new ArrayList<>(track.songs());
+        candidates.addFirst(candidates.remove(rotation.picker().next()));
         ResourceManager resources = minecraft.getResourceManager();
-        loading = new Load(track, CompletableFuture.supplyAsync(() -> load(resources, track), loader));
+        return new Load(track, CompletableFuture.supplyAsync(() -> load(resources, track, candidates), loader));
+    }
+
+    /** The result of a completed load, or null if it failed or nothing in it can be played. */
+    private static @Nullable LoadResult resultOf(Load load) {
+        try {
+            LoadResult result = load.result().join();
+            if (!result.prepared().isEmpty()) {
+                return result;
+            }
+            result.prepared().close();
+        } catch (CompletionException e) {
+            BlockSong.LOGGER.error("Loading track {} failed", load.track().id(), e.getCause());
+        }
+        return null;
+    }
+
+    /** Keeps a track with several songs, or with a delay between them, going. Called every tick. */
+    private void continuePlayback(Minecraft minecraft) {
+        if (currentPlayback == null || playing == null) {
+            return;
+        }
+        if (loadingNext != null) {
+            if (loadingNext.result().isDone()) {
+                LoadResult result = resultOf(loadingNext);
+                TrackDefinition.Delay delay = loadingNext.track().loopDelay();
+                loadingNext = null;
+                if (result != null) {
+                    lastLoad = result.info();
+                    float gap = delay.min() + random.nextFloat() * (delay.max() - delay.min());
+                    engine.queueNext(currentPlayback, result.prepared(), seconds(gap));
+                    BlockSong.LOGGER.debug("Next song of {} is ready, playing after {} s of silence", playing.id(), gap);
+                }
+            }
+            return;
+        }
+        int cycle = engine.cycleNeedingNext(currentPlayback);
+        if (cycle > requestedCycle && loading == null) { // not when another track is about to take over
+            requestedCycle = cycle;
+            loadingNext = startLoading(minecraft, playing);
+        }
+    }
+
+    private void stopPlayback() {
+        engine.stop(currentPlayback, fadeOutMs());
+        currentPlayback = null;
+        playing = null;
+        cancel(loadingNext);
+        loadingNext = null;
     }
 
     /** Starts the loaded track, crossfading from the one playing. Called every tick on the client thread. */
@@ -294,38 +369,35 @@ public final class MusicDirector {
             return;
         }
         loading = null;
-        LoadResult result;
-        try {
-            result = load.result().join();
-        } catch (CompletionException e) {
-            BlockSong.LOGGER.error("Loading track {} failed", load.track().id(), e.getCause());
-            result = null;
-        }
-        if (result == null || result.prepared().isEmpty()) {
-            if (result != null) {
-                result.prepared().close();
-            }
+        LoadResult result = resultOf(load);
+        if (result == null) {
             if (currentPlayback != null) {
-                engine.stop(currentPlayback, fadeOutMs());
-                currentPlayback = null;
-                playing = null;
+                stopPlayback();
             }
             return;
         }
+        cancel(loadingNext); // belongs to the playback being replaced
+        loadingNext = null;
+        requestedCycle = -1;
         lastLoad = result.info();
         Object playback = new Object();
-        engine.play(playback, result.prepared(), seconds(load.track().fadeIn()), currentPlayback, fadeOutMs());
+        engine.play(playback, result.prepared(), seconds(load.track().fadeIn()), !load.track().isGaplessLoop(),
+                currentPlayback, fadeOutMs());
         currentPlayback = playback;
         playing = load.track();
         BlockSong.LOGGER.info("Now playing {} (priority {}, from {}; loaded in {} ms)", playing.id(), playing.priority(), playing.source(),
                 String.format(java.util.Locale.ROOT, "%.1f", result.info().millis()));
     }
 
-    /** Drops a load that is no longer wanted; its decoders are freed once it completes. */
     private void cancelLoading() {
-        if (loading != null) {
-            loading.result().thenAccept(result -> result.prepared().close());
-            loading = null;
+        cancel(loading);
+        loading = null;
+    }
+
+    /** Drops a load that is no longer wanted; its decoders are freed once it completes. */
+    private static void cancel(@Nullable Load load) {
+        if (load != null) {
+            load.result().thenAccept(result -> result.prepared().close());
         }
     }
 
@@ -337,16 +409,27 @@ public final class MusicDirector {
         return Math.round(s * 1000f);
     }
 
-    /** Reads and opens a track's sound files. Runs on the loader thread. */
-    private static LoadResult load(ResourceManager resources, TrackDefinition track) {
+    /** Reads and opens the sound files of the first song that can be played. Runs on the loader thread. */
+    private static LoadResult load(ResourceManager resources, TrackDefinition track, List<TrackDefinition.Song> candidates) {
+        LoadResult result = null;
+        for (TrackDefinition.Song song : candidates) {
+            result = load(resources, track, song);
+            if (!result.prepared().isEmpty()) {
+                break;
+            }
+        }
+        return result;
+    }
+
+    private static LoadResult load(ResourceManager resources, TrackDefinition track, TrackDefinition.Song song) {
         long start = System.nanoTime();
         long bytes = 0;
         List<MusicEngine.Stream> streams = new ArrayList<>();
-        for (TrackDefinition.Layer layer : track.layers()) {
+        for (TrackDefinition.Layer layer : song.layers()) {
             byte[] data = readSound(resources, layer);
             if (data != null) {
                 bytes += data.length;
-                streams.add(new MusicEngine.Stream(layer.sound(), data, layer.volume() * track.volume(), true));
+                streams.add(new MusicEngine.Stream(layer.sound(), data, layer.volume() * track.volume(), track.isGaplessLoop()));
             }
         }
         MusicEngine.Prepared prepared = MusicEngine.prepare(streams);

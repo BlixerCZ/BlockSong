@@ -44,12 +44,35 @@ my_music_pack/
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `when` | yes | Condition, a string or a list of strings that must all be true. `"true"` always matches. |
-| `music` | one of | Sound id to play. |
+| `music` | one of | Sound id to play, or a list of [alternative songs](#several-songs-and-pauses). |
 | `layers` | one of | Several sounds that play together, in sync: `["a:x", {"sound": "a:y", "volume": 0.5}]`. All stems should have the same length. |
+| `loop_delay` | no | Seconds of silence before the music plays again: a number, or a range like `[30, 90]` to pick from at random. `0`–`3600`, default `0` (a gapless loop). |
 | `priority` | no | Whole number, default `0`. Higher wins. |
 | `volume` | no | `0`–`1`, default `1`. |
 | `fade_in` / `fade_out` | no | Seconds, default `2`. `fade_out` is used when this track stops or is replaced. |
 | `enabled` | no | `false` hides the track (useful to override a track from another pack). |
+
+### Several songs and pauses
+
+```json
+{
+  "when": "in_biome('#minecraft:is_forest') && is_day",
+  "music": ["mymusic:forest_1", "mymusic:forest_2", {"sound": "mymusic:forest_3", "volume": 0.8}],
+  "loop_delay": [30, 90]
+}
+```
+
+- `music` with a list plays **one song at a time**, in random order: every song plays once before any
+  repeats, and never the same one twice in a row. (`layers` is the opposite: all sounds play at once.)
+- Coming back to a track later starts with another song.
+- `loop_delay` is the silence after each song. Vanilla music stays silent during it too. With `0`, the
+  next song follows right away.
+- `fade_in` applies when the track starts; the songs after the first one start at full volume. If the
+  track is replaced, the new one starts at once, without waiting for the delay.
+- The delay stands still while a jukebox pauses the music.
+- During the silence `/blocksong status` shows how long it takes until the next song.
+
+### Switching
 
 To avoid flickering at biome borders, a new winner must hold for **1 second** before the music changes.
 
@@ -105,7 +128,7 @@ underwater && between(time, 13000, 23000)
 
 | Command | Shows |
 | --- | --- |
-| `/blocksong status` | What plays, engine state, structures here, load errors |
+| `/blocksong status` | What plays (track and song), engine state, structures here, load errors |
 | `/blocksong tracks` | Every track by priority, ✔ if its condition holds right now |
 | `/blocksong vars` | Current value of every variable |
 | `/blocksong eval <expression>` | Evaluates any expression now, e.g. `/blocksong eval in_biome('#minecraft:is_ocean')` |

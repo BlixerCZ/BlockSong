@@ -6,6 +6,7 @@ import org.jspecify.annotations.Nullable;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.Consumer;
@@ -21,24 +22,30 @@ import java.util.function.Consumer;
 public final class MusicEngine {
     public static final int SAMPLE_RATE = 48000;
     private static final long PUMP_INTERVAL_MS = 10;
+    /** The next song of a cycling playback is asked for this long before the current one ends. */
+    private static final int PRELOAD_MS = 10_000;
 
     private final Mixer mixer = new Mixer(SAMPLE_RATE);
     private final Queue<Consumer<Mixer>> commands = new ConcurrentLinkedQueue<>();
     private Thread thread;
     private volatile boolean running;
     private volatile Stats stats = Stats.STOPPED;
+    private volatile Map<Object, Integer> needingNext = Map.of();
 
     /**
      * A snapshot of the audio thread's state, refreshed every pump (~10 ms).
      *
      * @param outputRunning true while audio is being streamed to OpenAL
-     * @param voices        number of streams in the mixer, including ones fading out
+     * @param voices        number of streams in the mixer, including ones fading out or queued
      * @param peak          peak level (0..1) of the most recent buffer
      * @param frozen        true while paused and silent; voices keep their position
+     * @param song          name of the song being heard, empty when none
+     * @param gapSeconds    silence left before the next song, or -1 when not between songs
      * @param underruns     times the output ran dry and had to restart since output started
      */
-    public record Stats(boolean outputRunning, int voices, float peak, boolean frozen, int underruns) {
-        static final Stats STOPPED = new Stats(false, 0, 0f, false, 0);
+    public record Stats(boolean outputRunning, int voices, float peak, boolean frozen, String song, float gapSeconds,
+                        int underruns) {
+        static final Stats STOPPED = new Stats(false, 0, 0f, false, "", -1f, 0);
     }
 
     /** One stream to play: the encoded Ogg Vorbis file and its gain. */
@@ -50,33 +57,31 @@ public final class MusicEngine {
      * thread. Hand it to {@link #play} or {@link #close} it.
      */
     public static final class Prepared implements AutoCloseable {
-        private final List<Voice> voices;
-        private final float[] gains;
+        private final Playback.Song song;
         private boolean consumed;
 
-        private Prepared(List<Voice> voices, float[] gains) {
-            this.voices = voices;
-            this.gains = gains;
+        private Prepared(Playback.Song song) {
+            this.song = song;
         }
 
         public boolean isEmpty() {
-            return voices.isEmpty();
+            return song.voices().isEmpty();
         }
 
         @Override
         public synchronized void close() {
             if (!consumed) {
                 consumed = true;
-                voices.forEach(Voice::close);
+                song.close();
             }
         }
 
-        private synchronized List<Voice> take() {
+        private synchronized Playback.Song take() {
             if (consumed) {
                 throw new IllegalStateException("Prepared streams already used or closed");
             }
             consumed = true;
-            return voices;
+            return song;
         }
     }
 
@@ -99,36 +104,51 @@ public final class MusicEngine {
         for (int i = 0; i < g.length; i++) {
             g[i] = gains.get(i);
         }
-        return new Prepared(List.copyOf(voices), g);
+        String name = String.join(" + ", streams.stream().map(Stream::name).toList());
+        return new Prepared(new Playback.Song(List.copyOf(voices), g, name));
     }
 
     /**
      * Starts the prepared streams together, sample-aligned, under {@code key}, fading in over
-     * {@code fadeInMs}. If {@code replaces} is not null, that playback fades out over {@code fadeOutMs}
+     * {@code fadeInMs}. When a {@code cycling} playback's streams end, it stays and goes on with the song
+     * from {@link #queueNext}; its streams must not loop. If {@code replaces} is not null, that playback fades out over {@code fadeOutMs}
      * starting on the very same frame, so a crossfade has no gap.
      */
-    public void play(Object key, Prepared prepared, int fadeInMs, @Nullable Object replaces, int fadeOutMs) {
-        List<Voice> voices = prepared.take();
-        float[] gains = prepared.gains;
+    public void play(Object key, Prepared prepared, int fadeInMs, boolean cycling, @Nullable Object replaces, int fadeOutMs) {
+        Playback.Song song = prepared.take();
         commands.add(m -> {
             if (replaces != null) {
-                m.fadeOutGroup(replaces, m.msToFrames(fadeOutMs));
+                m.stop(replaces, m.msToFrames(fadeOutMs));
             }
-            int frames = m.msToFrames(fadeInMs);
-            for (int i = 0; i < voices.size(); i++) {
-                voices.get(i).fadeTo(gains[i], frames, false);
-            }
-            m.addGroup(key, voices);
+            m.play(key, new Playback(song, m.msToFrames(fadeInMs), cycling));
         });
+    }
+
+    /**
+     * Sets the song a cycling playback plays next, {@code gapMs} after its current one ends (0 = without
+     * a gap). Does nothing if the playback has been stopped meanwhile.
+     */
+    public void queueNext(Object key, Prepared prepared, int gapMs) {
+        Playback.Song song = prepared.take();
+        commands.add(m -> m.queueNext(key, song, m.msToFrames(gapMs)));
+    }
+
+    /**
+     * How many songs the cycling playback {@code key} has started after its first one, if it needs the
+     * next one now; otherwise -1. Refreshed by the audio thread, so it may still ask for a moment after
+     * {@link #queueNext}: queue only once per number.
+     */
+    public int cycleNeedingNext(Object key) {
+        return needingNext.getOrDefault(key, -1);
     }
 
     /** Fades out everything playing under {@code key}, then frees it. */
     public void stop(Object key, int fadeOutMs) {
-        commands.add(m -> m.fadeOutGroup(key, m.msToFrames(fadeOutMs)));
+        commands.add(m -> m.stop(key, m.msToFrames(fadeOutMs)));
     }
 
     public void stopAll(int fadeOutMs) {
-        commands.add(m -> m.fadeOutAll(m.msToFrames(fadeOutMs)));
+        commands.add(m -> m.stopAll(m.msToFrames(fadeOutMs)));
     }
 
     /** Sets the overall music volume, 0..1. Going all the way from 0 to 1 takes {@code rampMs}. */
@@ -184,7 +204,11 @@ public final class MusicEngine {
             while (running) {
                 applyCommands();
                 output.pump(mixer);
-                stats = new Stats(true, mixer.voiceCount(), mixer.lastPeak(), mixer.isFrozen(), output.underruns());
+                needingNext = mixer.needingNext(mixer.msToFrames(PRELOAD_MS));
+                Playback active = mixer.active();
+                long gap = active != null ? active.gapLeft() : -1;
+                stats = new Stats(true, mixer.voiceCount(), mixer.lastPeak(), mixer.isFrozen(),
+                        active != null ? active.songName() : "", gap < 0 ? -1f : (float) gap / SAMPLE_RATE, output.underruns());
                 try {
                     Thread.sleep(PUMP_INTERVAL_MS);
                 } catch (InterruptedException e) {
@@ -197,7 +221,7 @@ public final class MusicEngine {
             if (output != null) {
                 output.close();
             }
-            stats = new Stats(false, mixer.voiceCount(), 0f, mixer.isFrozen(), 0);
+            stats = new Stats(false, mixer.voiceCount(), 0f, mixer.isFrozen(), "", -1f, 0);
             running = false;
         }
     }

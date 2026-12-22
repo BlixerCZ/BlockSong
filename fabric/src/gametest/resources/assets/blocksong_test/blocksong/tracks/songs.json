@@ -1,0 +1,8 @@
+{
+  "priority": 10002,
+  "when": "between(time, 1000, 3000)",
+  "music": ["blocksong_test:low", "blocksong_test:high"],
+  "loop_delay": 1,
+  "fade_in": 0,
+  "fade_out": 0.5
+}

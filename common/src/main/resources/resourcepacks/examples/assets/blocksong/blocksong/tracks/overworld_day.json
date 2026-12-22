@@ -1,5 +1,7 @@
 {
   "priority": 0,
   "when": ["in_dimension('overworld')", "is_day"],
-  "music": "blocksong:example/day"
+  "music": "blocksong:example/day",
+  "fade_in": 4,
+  "fade_out": 4
 }

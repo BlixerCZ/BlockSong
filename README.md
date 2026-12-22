@@ -63,7 +63,8 @@ self-contained. The structure follows the CC0 [MultiLoader-Template](https://git
 `MusicEngine` runs its own thread. Every track layer is decoded with stb_vorbis (bundled in Minecraft's
 LWJGL), resampled to 48 kHz, gain-enveloped and summed in a software `Mixer`, and the result is streamed
 through a single OpenAL source in Minecraft's own context. Mixing in software keeps layers sample-aligned
-and gives gapless loops and smooth crossfades. The volume follows the Music and Master sliders.
+and gives gapless loops and smooth crossfades. A track with several songs or a `loop_delay` is one `Playback`
+that moves from song to song on the exact frame; `MusicDirector` loads the next one 10 s ahead. The volume follows the Music and Master sliders.
 
 The OpenAL context belongs to Minecraft's `SoundEngine`, so `SoundEngineMixin` stops the output before
 the engine destroys it (F3+T, device change, quit) and restarts it afterwards; playback state survives.

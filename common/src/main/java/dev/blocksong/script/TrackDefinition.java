@@ -7,17 +7,27 @@ import java.util.List;
 /**
  * One music rule loaded from {@code assets/<namespace>/blocksong/tracks/<name>.json}.
  *
- * @param id       {@code <namespace>:<name>}, from the file location
- * @param source   resource pack the file came from
- * @param priority when several tracks match, the highest priority plays
- * @param when     condition for playing this track
- * @param layers   audio files that play together, in sync
- * @param volume   overall volume of the track, 0..1
- * @param fadeIn   seconds to fade in when the track starts
- * @param fadeOut  seconds to fade out when another track takes over or the music stops
+ * @param id        {@code <namespace>:<name>}, from the file location
+ * @param source    resource pack the file came from
+ * @param priority  when several tracks match, the highest priority plays
+ * @param when      condition for playing this track
+ * @param songs     alternatives, one of which plays at a time; at least one
+ * @param loopDelay silence between two songs, or between repeats of the only one
+ * @param volume    overall volume of the track, 0..1
+ * @param fadeIn    seconds to fade in when the track starts; later songs of the track start at full volume
+ * @param fadeOut   seconds to fade out when another track takes over or the music stops
  */
-public record TrackDefinition(String id, String source, int priority, Expression when, List<Layer> layers,
-                              float volume, float fadeIn, float fadeOut) {
+public record TrackDefinition(String id, String source, int priority, Expression when, List<Song> songs,
+                              Delay loopDelay, float volume, float fadeIn, float fadeOut) {
+    /** One song: audio files that play together, in sync. */
+    public record Song(List<Layer> layers) {
+    }
+
+    /** A time in seconds, picked at random from {@code min} to {@code max} every time. */
+    public record Delay(float min, float max) {
+        public static final Delay NONE = new Delay(0f, 0f);
+    }
+
     /**
      * @param sound  sound id like vanilla's sounds.json: {@code blocksong:example/day} is the file
      *               {@code assets/blocksong/sounds/example/day.ogg}
@@ -35,8 +45,13 @@ public record TrackDefinition(String id, String source, int priority, Expression
         }
     }
 
+    /** True if the track is a single song that repeats without a gap, so its audio can simply loop. */
+    public boolean isGaplessLoop() {
+        return songs.size() == 1 && loopDelay.max() <= 0f;
+    }
+
     /** True if both definitions play the same audio, so a reload can keep it playing. */
     public boolean sameAudioAs(TrackDefinition other) {
-        return other != null && layers.equals(other.layers);
+        return other != null && songs.equals(other.songs) && isGaplessLoop() == other.isGaplessLoop();
     }
 }

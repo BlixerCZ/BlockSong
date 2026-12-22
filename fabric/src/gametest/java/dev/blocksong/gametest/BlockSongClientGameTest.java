@@ -17,13 +17,16 @@ import net.minecraft.sounds.Musics;
 import net.minecraft.sounds.SoundSource;
 
 import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.stream.Collectors;
 
 /**
  * Checks the music pipeline in a real client, using the test tracks in
  * {@code src/gametest/resources/assets/blocksong_test/blocksong/tracks}:
  * track loading and error reporting, choosing a track by its condition, switching when the condition
- * changes, volume handling, a sound engine reload, pausing for a jukebox, the volume in the background, and stopping after leaving the world.
+ * changes, volume handling, a sound engine reload, pausing for a jukebox, the volume in the background,
+ * several songs with a delay between them, and stopping after leaving the world.
  */
 @SuppressWarnings("UnstableApiUsage")
 public class BlockSongClientGameTest implements FabricClientGameTest {
@@ -90,6 +93,8 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
             testJukebox(context, singleplayer);
             testWindowInBackground(context);
 
+            testSongsWithDelay(context, singleplayer);
+
             context.takeScreenshot("blocksong-in-world");
         }
 
@@ -146,6 +151,38 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
         check(!stats.frozen() && stats.peak() > 0.01f && stats.voices() == 1, "the music must resume after the jukebox: " + stats);
     }
 
+    /** The 'songs' test track: two songs of 2 s take turns with 1 s of silence between them. */
+    private static void testSongsWithDelay(ClientGameTestContext context, TestSingleplayerContext singleplayer) {
+        MusicEngine engine = MusicDirector.get().engine();
+        singleplayer.getServer().runCommand("time set 1000");
+        context.waitTicks(MusicDirector.SWITCH_DELAY_TICKS + 2 * MusicDirector.EVAL_INTERVAL_TICKS + 10);
+        check(currentTrack(context).equals("blocksong_test:songs"), "the 'songs' test track must play, got " + currentTrack(context));
+
+        List<String> heard = new ArrayList<>(); // song names and "" for silence, without repeats
+        boolean gapShown = false;
+        for (int tick = 0; tick < 240; tick++) {
+            String song = engine.stats().song();
+            if (heard.isEmpty() || !heard.getLast().equals(song)) {
+                heard.add(song);
+            }
+            if (!gapShown && engine.stats().gapSeconds() > 0.5f) {
+                gapShown = context.computeOnClient(m -> text(BlockSongDebug.status(m))).contains("(loop_delay)");
+            }
+            context.waitTick();
+        }
+        log("songs heard in 12 s: " + heard);
+        check(gapShown, "/blocksong status must explain the silence between songs");
+        check(heard.size() >= 7, "3 s per song and silence must give at least 7 changes in 12 s: " + heard);
+        for (int i = 2; i < heard.size(); i++) {
+            boolean silence = heard.get(i).isEmpty();
+            check(silence != heard.get(i - 1).isEmpty(), "songs and silence must take turns: " + heard);
+            check(silence || !heard.get(i).equals(heard.get(i - 2)), "the two songs must take turns: " + heard);
+        }
+        MusicEngine.Stats stats = engine.stats();
+        check(stats.underruns() == 0, "changing songs must not interrupt the output: " + stats);
+        check(stats.voices() <= 2, "finished songs must be freed: " + stats);
+    }
+
     /** The unfocused_volume setting applies only while the window is in the background. */
     private static void testWindowInBackground(ClientGameTestContext context) {
         MusicEngine engine = MusicDirector.get().engine();
@@ -196,7 +233,7 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
         return library.tracks().stream().anyMatch(t -> t.id().equals(id));
     }
 
-    private static String text(java.util.List<Component> lines) {
+    private static String text(List<Component> lines) {
         return lines.stream().map(Component::getString).collect(Collectors.joining("\n"));
     }
 

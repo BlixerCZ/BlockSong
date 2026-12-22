@@ -1,18 +1,19 @@
 package dev.blocksong.audio;
 
 /**
- * One playing audio stream: decoder, resampling to the mixer rate, looping and a gain envelope.
+ * One playing audio stream: source, resampling to the mixer rate, looping and a gain envelope.
  * Owned by the audio thread.
  */
 final class Voice implements AutoCloseable {
     private static final int BLOCK_FRAMES = 2048;
 
-    private final OggDecoder decoder;
+    private final PcmSource source;
     private final boolean loop;
     private final double step;
     private final float[] block = new float[BLOCK_FRAMES * 2];
     private int blockFrames;
     private int blockPos;
+    private long framesRead; // from the source, since its start
     private boolean exhausted;
 
     // Linear interpolation between frame "a" and frame "b".
@@ -25,10 +26,10 @@ final class Voice implements AutoCloseable {
     private boolean stopWhenSilent;
     private int trailingFrames = 2;
 
-    Voice(OggDecoder decoder, boolean loop, int outputRate) {
-        this.decoder = decoder;
+    Voice(PcmSource source, boolean loop, int outputRate) {
+        this.source = source;
         this.loop = loop;
-        this.step = (double) decoder.sampleRate() / outputRate;
+        this.step = (double) source.sampleRate() / outputRate;
     }
 
     /** Ramps the gain linearly to {@code target} over {@code frames} output frames. */
@@ -48,14 +49,22 @@ final class Voice implements AutoCloseable {
         return (stopWhenSilent && gain <= 0f && gainStep == 0f) || (exhausted && trailingFrames <= 0);
     }
 
-    /** True while fading out for good. */
-    boolean isStopping() {
-        return stopWhenSilent;
+    /** Output frames until the end of the source, or 0 if its length is unknown. Meaningless when looping. */
+    long remainingFrames() {
+        long left = source.lengthFrames() - framesRead + (blockFrames - blockPos);
+        return (long) (Math.max(0, left) / step);
     }
 
-    /** Adds {@code frames} stereo frames into {@code mix}. */
-    void mixInto(float[] mix, int frames) {
-        for (int i = 0; i < frames; i++) {
+    /**
+     * Adds stereo frames into {@code mix} from frame {@code from} up to frame {@code to}.
+     *
+     * @return the frame where the voice ended, or {@code to} if it is still playing
+     */
+    int mixInto(float[] mix, int from, int to) {
+        for (int i = from; i < to; i++) {
+            if (exhausted && trailingFrames <= 0) {
+                return i;
+            }
             while (frac >= 1.0) {
                 aL = bL;
                 aR = bR;
@@ -77,6 +86,7 @@ final class Voice implements AutoCloseable {
             mix[2 * i] += l * gain;
             mix[2 * i + 1] += r * gain;
         }
+        return to;
     }
 
     private void nextFrame() {
@@ -96,12 +106,14 @@ final class Voice implements AutoCloseable {
             return false;
         }
         blockPos = 0;
-        blockFrames = decoder.read(block, BLOCK_FRAMES);
+        blockFrames = source.read(block, BLOCK_FRAMES);
         if (blockFrames == 0 && loop) {
             // Gapless loop: continue in the same output buffer from the first frame.
-            decoder.rewind();
-            blockFrames = decoder.read(block, BLOCK_FRAMES);
+            source.rewind();
+            framesRead = 0;
+            blockFrames = source.read(block, BLOCK_FRAMES);
         }
+        framesRead += blockFrames;
         if (blockFrames == 0) {
             exhausted = true;
             return false;
@@ -111,6 +123,6 @@ final class Voice implements AutoCloseable {
 
     @Override
     public void close() {
-        decoder.close();
+        source.close();
     }
 }

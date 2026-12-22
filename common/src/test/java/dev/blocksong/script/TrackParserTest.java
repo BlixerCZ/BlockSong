@@ -6,6 +6,7 @@ import java.io.StringReader;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -24,8 +25,11 @@ class TrackParserTest {
         TrackDefinition t = parse("{\"when\": \"is_night\", \"music\": \"blocksong:example/night\"}");
         assertEquals("test:track", t.id());
         assertEquals(0, t.priority());
-        assertEquals(List.of(new TrackDefinition.Layer("blocksong:example/night", 1f)), t.layers());
-        assertEquals("sounds/example/night.ogg", t.layers().get(0).filePath());
+        TrackDefinition.Layer sound = new TrackDefinition.Layer("blocksong:example/night", 1f);
+        assertEquals(List.of(new TrackDefinition.Song(List.of(sound))), t.songs());
+        assertEquals("sounds/example/night.ogg", sound.filePath());
+        assertEquals(TrackDefinition.Delay.NONE, t.loopDelay());
+        assertTrue(t.isGaplessLoop());
         assertEquals(TrackParser.DEFAULT_FADE_SECONDS, t.fadeIn());
         assertEquals(1f, t.volume());
     }
@@ -41,11 +45,32 @@ class TrackParserTest {
                 }""");
         assertEquals(50, t.priority());
         assertEquals("(in_dimension('overworld')) && (y < 0)", t.when().source());
-        assertEquals(List.of(new TrackDefinition.Layer("minecraft:music/game/calm1", 1f),
-                new TrackDefinition.Layer("blocksong:pulse", 0.5f)), t.layers());
+        assertEquals(List.of(new TrackDefinition.Song(List.of(new TrackDefinition.Layer("minecraft:music/game/calm1", 1f),
+                new TrackDefinition.Layer("blocksong:pulse", 0.5f)))), t.songs());
         assertEquals(0.8f, t.volume());
         assertEquals(0.5f, t.fadeIn());
         assertEquals(4f, t.fadeOut());
+    }
+
+    @Test
+    void alternativesAndDelay() throws Exception {
+        TrackDefinition t = parse("""
+                {
+                  "when": "true",
+                  "music": ["a:x", {"sound": "a:y", "volume": 0.5}],
+                  "loop_delay": [30, 90]
+                }""");
+        assertEquals(List.of(new TrackDefinition.Song(List.of(new TrackDefinition.Layer("a:x", 1f))),
+                new TrackDefinition.Song(List.of(new TrackDefinition.Layer("a:y", 0.5f)))), t.songs());
+        assertEquals(new TrackDefinition.Delay(30, 90), t.loopDelay());
+        assertFalse(t.isGaplessLoop());
+
+        TrackDefinition single = parse("{\"when\": \"true\", \"music\": \"a:x\", \"loop_delay\": 12.5}");
+        assertEquals(new TrackDefinition.Delay(12.5f, 12.5f), single.loopDelay());
+        assertFalse(single.isGaplessLoop());
+        assertFalse(single.sameAudioAs(parse("{\"when\": \"true\", \"music\": \"a:x\"}")), "a loop can't turn into songs with gaps");
+        assertTrue(single.sameAudioAs(parse("{\"when\": \"true\", \"music\": \"a:x\", \"loop_delay\": 60}")));
+        assertTrue(parse("{\"when\": \"true\", \"music\": [\"a:x\"], \"loop_delay\": 0}").isGaplessLoop());
     }
 
     @Test
@@ -68,5 +93,12 @@ class TrackParserTest {
         assertTrue(errorOf("{\"when\": \"true\", \"music\": \"a:b\", \"priority\": 1.5}").contains("whole number"));
         assertTrue(errorOf("{\"when\": \"true\", \"layers\": []}").contains("non-empty"));
         assertTrue(errorOf("{\"when\": \"true\", \"layers\": [{\"volume\": 1}]}").contains("layers[0] needs \"sound\""));
+        assertTrue(errorOf("{\"when\": \"true\", \"music\": []}").contains("\"music\" must be a non-empty list"));
+        assertTrue(errorOf("{\"when\": \"true\", \"music\": 5}").contains("list of alternatives"));
+        assertTrue(errorOf("{\"when\": \"true\", \"music\": [\"a:b\", \"Bad Id\"]}").contains("music[1]"));
+        for (String delay : List.of("-1", "4000", "\"5\"", "[1]", "[1, 2, 3]", "[1, \"x\"]")) {
+            assertTrue(errorOf("{\"when\": \"true\", \"music\": \"a:b\", \"loop_delay\": " + delay + "}").contains("0 to 3600"), delay);
+        }
+        assertTrue(errorOf("{\"when\": \"true\", \"music\": \"a:b\", \"loop_delay\": [90, 30]}").contains("shortest delay must come first"));
     }
 }

@@ -73,11 +73,13 @@ public final class TrackLibrary implements ResourceManagerReloadListener {
                     disabled.add(trackId);
                     continue;
                 }
-                for (TrackDefinition.Layer layer : track.layers()) {
-                    Identifier sound = Identifier.fromNamespaceAndPath(layer.namespace(), layer.filePath());
-                    if (manager.getResource(sound).isEmpty()) {
-                        throw new TrackParseException("Sound '" + layer.sound() + "' not found: no resource pack has assets/"
-                                + layer.namespace() + "/" + layer.filePath());
+                for (TrackDefinition.Song song : track.songs()) {
+                    for (TrackDefinition.Layer layer : song.layers()) {
+                        Identifier sound = Identifier.fromNamespaceAndPath(layer.namespace(), layer.filePath());
+                        if (manager.getResource(sound).isEmpty()) {
+                            throw new TrackParseException("Sound '" + layer.sound() + "' not found: no resource pack has assets/"
+                                    + layer.namespace() + "/" + layer.filePath());
+                        }
                     }
                 }
                 tracks.add(track);

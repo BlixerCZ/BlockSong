@@ -1,20 +1,20 @@
 package dev.blocksong.audio;
 
+import org.jspecify.annotations.Nullable;
+
 import java.nio.ShortBuffer;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
 /**
- * Sums all voices into one stereo stream. Owned by the audio thread; other threads talk to it
+ * Sums all playbacks into one stereo stream. Owned by the audio thread; other threads talk to it
  * through {@link MusicEngine}'s command queue.
  */
 final class Mixer implements AutoCloseable {
     private final int rate;
-    private final Map<Object, List<Voice>> groups = new HashMap<>();
+    private final Map<Object, Playback> playbacks = new HashMap<>();
     private float[] mix = new float[0];
 
     private float volume = 1f;
@@ -39,32 +39,62 @@ final class Mixer implements AutoCloseable {
         return (int) ((long) ms * rate / 1000);
     }
 
-    /** Adds voices that start together on the same frame (all layers of one track). */
-    void addGroup(Object key, List<Voice> voices) {
-        groups.computeIfAbsent(key, k -> new ArrayList<>()).addAll(voices);
+    void play(Object key, Playback playback) {
+        playbacks.put(key, playback);
     }
 
-    /** Fades every voice of a group out and removes it once silent; at once when paused, as nothing is heard. */
-    void fadeOutGroup(Object key, int frames) {
-        if (isFrozen()) {
-            List<Voice> silent = groups.remove(key);
-            if (silent != null) {
-                silent.forEach(Voice::close);
-            }
+    /** Queues the song that follows the current one of a cycling playback; closes it if that has stopped. */
+    void queueNext(Object key, Playback.Song song, long gapFrames) {
+        Playback playback = playbacks.get(key);
+        if (playback != null) {
+            playback.queueNext(song, gapFrames);
+        } else {
+            song.close();
+        }
+    }
+
+    /** Fades a playback out and removes it once silent; at once when paused, as nothing is heard. */
+    void stop(Object key, int fadeOutFrames) {
+        Playback playback = playbacks.get(key);
+        if (playback == null) {
             return;
         }
-        List<Voice> voices = groups.get(key);
-        if (voices != null) {
-            for (Voice v : voices) {
-                v.fadeTo(0f, frames, true);
-            }
+        if (isFrozen()) {
+            playbacks.remove(key);
+            playback.close();
+        } else {
+            playback.stop(fadeOutFrames);
         }
     }
 
-    void fadeOutAll(int frames) {
-        for (Object key : List.copyOf(groups.keySet())) {
-            fadeOutGroup(key, frames);
+    void stopAll(int fadeOutFrames) {
+        for (Object key : List.copyOf(playbacks.keySet())) {
+            stop(key, fadeOutFrames);
         }
+    }
+
+    /** Cycling playbacks that need their next song within {@code frames}, with their cycle number. */
+    Map<Object, Integer> needingNext(long frames) {
+        Map<Object, Integer> result = Map.of();
+        for (Map.Entry<Object, Playback> e : playbacks.entrySet()) {
+            if (e.getValue().needsNext(frames)) {
+                if (result.isEmpty()) {
+                    result = new HashMap<>();
+                }
+                result.put(e.getKey(), e.getValue().cycle());
+            }
+        }
+        return result;
+    }
+
+    /** The playback that is not fading out, if any. */
+    @Nullable Playback active() {
+        for (Playback p : playbacks.values()) {
+            if (!p.isStopping()) {
+                return p;
+            }
+        }
+        return null;
     }
 
     /** Overall music volume. A change over the full 0..1 range takes {@code frames}, smaller ones less. */
@@ -92,24 +122,21 @@ final class Mixer implements AutoCloseable {
         return value < target ? Math.min(target, value + step) : Math.max(target, value - step);
     }
 
-    /** Frees voices that were fading out when the music froze, so their tail isn't heard on resume. */
-    private void dropStoppingVoices() {
-        groups.values().removeIf(voices -> {
-            voices.removeIf(v -> {
-                if (v.isStopping()) {
-                    v.close();
-                    return true;
-                }
-                return false;
-            });
-            return voices.isEmpty();
+    /** Frees playbacks that were fading out when the music froze, so their tail isn't heard on resume. */
+    private void dropStopping() {
+        playbacks.values().removeIf(p -> {
+            if (p.isStopping()) {
+                p.close();
+                return true;
+            }
+            return false;
         });
     }
 
     int voiceCount() {
         int n = 0;
-        for (List<Voice> voices : groups.values()) {
-            n += voices.size();
+        for (Playback p : playbacks.values()) {
+            n += p.voiceCount();
         }
         return n;
     }
@@ -128,7 +155,10 @@ final class Mixer implements AutoCloseable {
         Arrays.fill(mix, 0, samples, 0f);
 
         if (!isFrozen()) {
-            mixVoices(frames);
+            for (Playback p : playbacks.values()) {
+                p.mixInto(mix, frames);
+            }
+            playbacks.values().removeIf(Playback::isFinished);
         }
 
         float peak = 0f;
@@ -144,24 +174,7 @@ final class Mixer implements AutoCloseable {
         }
         lastPeak = peak;
         if (isFrozen()) {
-            dropStoppingVoices();
-        }
-    }
-
-    private void mixVoices(int frames) {
-        for (Iterator<List<Voice>> groupIt = groups.values().iterator(); groupIt.hasNext(); ) {
-            List<Voice> voices = groupIt.next();
-            for (Iterator<Voice> it = voices.iterator(); it.hasNext(); ) {
-                Voice v = it.next();
-                v.mixInto(mix, frames);
-                if (v.isFinished()) {
-                    v.close();
-                    it.remove();
-                }
-            }
-            if (voices.isEmpty()) {
-                groupIt.remove();
-            }
+            dropStopping();
         }
     }
 
@@ -176,9 +189,7 @@ final class Mixer implements AutoCloseable {
 
     @Override
     public void close() {
-        for (List<Voice> voices : groups.values()) {
-            voices.forEach(Voice::close);
-        }
-        groups.clear();
+        playbacks.values().forEach(Playback::close);
+        playbacks.clear();
     }
 }

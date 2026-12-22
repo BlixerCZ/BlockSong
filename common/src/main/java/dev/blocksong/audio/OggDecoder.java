@@ -12,9 +12,9 @@ import java.nio.IntBuffer;
 
 /**
  * Decodes an Ogg Vorbis file held in memory with stb_vorbis (bundled with LWJGL in Minecraft).
- * Output is always interleaved stereo float. Not thread-safe: use it from one thread only.
+ * Not thread-safe: use it from one thread only.
  */
-public final class OggDecoder implements AutoCloseable {
+public final class OggDecoder implements PcmSource {
     private final ByteBuffer fileData;
     private final long handle;
     private final int channels;
@@ -55,6 +55,7 @@ public final class OggDecoder implements AutoCloseable {
         }
     }
 
+    @Override
     public int sampleRate() {
         return sampleRate;
     }
@@ -63,17 +64,13 @@ public final class OggDecoder implements AutoCloseable {
         return channels;
     }
 
-    /** Length in frames, or 0 if unknown. */
+    @Override
     public long lengthFrames() {
         return lengthFrames;
     }
 
-    /**
-     * Decodes up to {@code frames} frames into {@code out} as interleaved stereo, starting at index 0.
-     * Mono is copied to both channels; for more than two channels only the first two are used.
-     *
-     * @return frames decoded, 0 at the end of the stream
-     */
+    /** Mono is copied to both channels; for more than two channels only the first two are used. */
+    @Override
     public int read(float[] out, int frames) {
         int floats = frames * channels;
         if (scratch == null || scratch.capacity() < floats) {
@@ -101,7 +98,7 @@ public final class OggDecoder implements AutoCloseable {
         return got;
     }
 
-    /** Seeks back to the first frame. */
+    @Override
     public void rewind() {
         STBVorbis.stb_vorbis_seek_start(handle);
     }

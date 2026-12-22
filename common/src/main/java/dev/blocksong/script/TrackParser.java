@@ -22,7 +22,9 @@ import java.util.Set;
  * {
  *   "priority": 10,
  *   "when": "in_dimension('overworld') && is_night",    // or a list, all must be true
- *   "music": "blocksong:example/night",                  // or "layers": [{"sound": "...", "volume": 0.8}]
+ *   "music": "blocksong:example/night",                  // or a list of alternatives: ["a:x", "a:y"]
+ *                                                        // or "layers": [{"sound": "...", "volume": 0.8}]
+ *   "loop_delay": [30, 90],                              // optional; seconds between songs, or a single number
  *   "volume": 1.0, "fade_in": 2, "fade_out": 2,          // optional
  *   "enabled": true                                      // false hides a track from a lower resource pack
  * }
@@ -31,7 +33,8 @@ import java.util.Set;
 public final class TrackParser {
     public static final float DEFAULT_FADE_SECONDS = 2f;
     private static final float MAX_FADE_SECONDS = 60f;
-    private static final Set<String> FIELDS = Set.of("priority", "when", "music", "layers", "volume", "fade_in", "fade_out", "enabled");
+    private static final float MAX_DELAY_SECONDS = 3600f;
+    private static final Set<String> FIELDS = Set.of("priority", "when", "music", "layers", "loop_delay", "volume", "fade_in", "fade_out", "enabled");
     private static final Set<String> LAYER_FIELDS = Set.of("sound", "volume");
 
     private TrackParser() {
@@ -58,11 +61,12 @@ public final class TrackParser {
         }
         int priority = obj.has("priority") ? integer(obj, "priority") : 0;
         Expression when = condition(obj);
-        List<TrackDefinition.Layer> layers = layers(obj);
+        List<TrackDefinition.Song> songs = songs(obj);
+        TrackDefinition.Delay loopDelay = loopDelay(obj);
         float volume = obj.has("volume") ? range(obj, "volume", 0, 1) : 1f;
         float fadeIn = obj.has("fade_in") ? range(obj, "fade_in", 0, MAX_FADE_SECONDS) : DEFAULT_FADE_SECONDS;
         float fadeOut = obj.has("fade_out") ? range(obj, "fade_out", 0, MAX_FADE_SECONDS) : DEFAULT_FADE_SECONDS;
-        return new TrackDefinition(id, source, priority, when, layers, volume, fadeIn, fadeOut);
+        return new TrackDefinition(id, source, priority, when, songs, loopDelay, volume, fadeIn, fadeOut);
     }
 
     private static Expression condition(JsonObject obj) throws TrackParseException {
@@ -102,7 +106,7 @@ public final class TrackParser {
         }
     }
 
-    private static List<TrackDefinition.Layer> layers(JsonObject obj) throws TrackParseException {
+    private static List<TrackDefinition.Song> songs(JsonObject obj) throws TrackParseException {
         boolean hasMusic = obj.has("music");
         boolean hasLayers = obj.has("layers");
         if (hasMusic == hasLayers) {
@@ -110,37 +114,82 @@ public final class TrackParser {
                     ? "Use either \"music\" or \"layers\", not both"
                     : "Missing \"music\": the sound to play, e.g. \"blocksong:example/day\" for assets/blocksong/sounds/example/day.ogg");
         }
-        if (hasMusic) {
-            if (!isString(obj.get("music"))) {
-                throw new TrackParseException("\"music\" must be a sound id string");
-            }
-            return List.of(new TrackDefinition.Layer(soundId(obj.get("music").getAsString(), "\"music\""), 1f));
+        if (hasLayers) {
+            return List.of(new TrackDefinition.Song(sounds(obj.get("layers"), "layers")));
         }
-        JsonElement el = obj.get("layers");
+        JsonElement music = obj.get("music");
+        if (isString(music)) {
+            return List.of(new TrackDefinition.Song(List.of(sound(music, "\"music\""))));
+        }
+        if (!music.isJsonArray()) {
+            throw new TrackParseException("\"music\" must be a sound id string or a list of alternatives");
+        }
+        return sounds(music, "music").stream().map(layer -> new TrackDefinition.Song(List.of(layer))).toList();
+    }
+
+    private static List<TrackDefinition.Layer> sounds(JsonElement el, String field) throws TrackParseException {
         if (!el.isJsonArray() || el.getAsJsonArray().isEmpty()) {
-            throw new TrackParseException("\"layers\" must be a non-empty list");
+            throw new TrackParseException("\"" + field + "\" must be a non-empty list");
         }
         JsonArray array = el.getAsJsonArray();
-        List<TrackDefinition.Layer> layers = new ArrayList<>();
+        List<TrackDefinition.Layer> sounds = new ArrayList<>();
         for (int i = 0; i < array.size(); i++) {
-            String where = "layers[" + i + "]";
-            JsonElement layerEl = array.get(i);
-            if (isString(layerEl)) {
-                layers.add(new TrackDefinition.Layer(soundId(layerEl.getAsString(), where), 1f));
-                continue;
-            }
-            if (!layerEl.isJsonObject()) {
-                throw new TrackParseException(where + " must be a sound id or an object {\"sound\": ..., \"volume\": ...}");
-            }
-            JsonObject layer = layerEl.getAsJsonObject();
-            checkFields(layer, LAYER_FIELDS, where + ".");
-            if (!layer.has("sound") || !isString(layer.get("sound"))) {
-                throw new TrackParseException(where + " needs \"sound\": a sound id string");
-            }
-            float volume = layer.has("volume") ? range(layer, "volume", 0, 1, where + ".volume") : 1f;
-            layers.add(new TrackDefinition.Layer(soundId(layer.get("sound").getAsString(), where + ".sound"), volume));
+            sounds.add(sound(array.get(i), field + "[" + i + "]"));
         }
-        return List.copyOf(layers);
+        return List.copyOf(sounds);
+    }
+
+    /** A sound id, or an object with the sound and its volume. */
+    private static TrackDefinition.Layer sound(JsonElement el, String where) throws TrackParseException {
+        if (isString(el)) {
+            return new TrackDefinition.Layer(soundId(el.getAsString(), where), 1f);
+        }
+        if (!el.isJsonObject()) {
+            throw new TrackParseException(where + " must be a sound id or an object {\"sound\": ..., \"volume\": ...}");
+        }
+        JsonObject obj = el.getAsJsonObject();
+        checkFields(obj, LAYER_FIELDS, where + ".");
+        if (!obj.has("sound") || !isString(obj.get("sound"))) {
+            throw new TrackParseException(where + " needs \"sound\": a sound id string");
+        }
+        float volume = obj.has("volume") ? range(obj, "volume", 0, 1, where + ".volume") : 1f;
+        return new TrackDefinition.Layer(soundId(obj.get("sound").getAsString(), where + ".sound"), volume);
+    }
+
+    private static TrackDefinition.Delay loopDelay(JsonObject obj) throws TrackParseException {
+        JsonElement el = obj.get("loop_delay");
+        if (el == null) {
+            return TrackDefinition.Delay.NONE;
+        }
+        if (!el.isJsonArray()) {
+            float seconds = delaySeconds(el);
+            return new TrackDefinition.Delay(seconds, seconds);
+        }
+        JsonArray range = el.getAsJsonArray();
+        if (range.size() != 2) {
+            throw invalidDelay();
+        }
+        float min = delaySeconds(range.get(0));
+        float max = delaySeconds(range.get(1));
+        if (min > max) {
+            throw new TrackParseException("\"loop_delay\": the shortest delay must come first, e.g. [30, 90]");
+        }
+        return new TrackDefinition.Delay(min, max);
+    }
+
+    private static float delaySeconds(JsonElement el) throws TrackParseException {
+        if (el instanceof JsonPrimitive p && p.isNumber()) {
+            float f = p.getAsFloat();
+            if (f >= 0 && f <= MAX_DELAY_SECONDS) {
+                return f;
+            }
+        }
+        throw invalidDelay();
+    }
+
+    private static TrackParseException invalidDelay() {
+        return new TrackParseException("\"loop_delay\" must be a number of seconds from 0 to " + fmt(MAX_DELAY_SECONDS)
+                + ", or a range like [30, 90]");
     }
 
     private static String soundId(String text, String where) throws TrackParseException {

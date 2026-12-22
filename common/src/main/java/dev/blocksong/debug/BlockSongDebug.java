@@ -41,6 +41,12 @@ public final class BlockSongDebug {
                 ? Component.literal("nothing (vanilla music)").withStyle(ChatFormatting.GRAY)
                 : Component.literal(current.id()).withStyle(ChatFormatting.GREEN)
                         .append(Component.literal("  priority " + current.priority() + ", pack " + current.source()).withStyle(ChatFormatting.GRAY))));
+        if (!stats.song().isEmpty()) {
+            lines.add(label("Song: ").append(Component.literal(stats.song()).withStyle(ChatFormatting.WHITE)));
+        } else if (stats.gapSeconds() >= 0) {
+            lines.add(label("Song: ").append(Component.literal(String.format(Locale.ROOT, "next one in %.0f s (loop_delay)", stats.gapSeconds()))
+                    .withStyle(ChatFormatting.YELLOW)));
+        }
         TrackDefinition pending = director.pendingTrack();
         if (pending != null) {
             lines.add(label("Switching to: ").append(Component.literal(pending.id()).withStyle(ChatFormatting.YELLOW)));
