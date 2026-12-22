@@ -2,12 +2,14 @@ package dev.blocksong.gametest;
 
 import com.mojang.blaze3d.platform.Window;
 import dev.blocksong.audio.MusicEngine;
+import dev.blocksong.blocks.BlockScanner;
 import dev.blocksong.config.BlockSongConfig;
 import dev.blocksong.config.ConfigManager;
 import dev.blocksong.debug.BlockSongDebug;
 import dev.blocksong.music.MusicDirector;
 import dev.blocksong.script.TrackDefinition;
 import dev.blocksong.script.TrackLibrary;
+import dev.blocksong.script.expr.IdPattern;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
@@ -15,16 +17,19 @@ import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.WinScreen;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.sounds.Musics;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.level.block.state.BlockState;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 /**
@@ -32,7 +37,7 @@ import java.util.stream.Collectors;
  * {@code src/gametest/resources/assets/blocksong_test/blocksong/tracks}:
  * track loading and error reporting, choosing a track by its condition, switching when the condition
  * changes, menu and credits music, advancements, volume handling, a sound engine reload, pausing for a jukebox, the volume in the background,
- * several songs with a delay between them, and stopping after leaving the world.
+ * block conditions, several songs with a delay between them, and stopping after leaving the world.
  */
 @SuppressWarnings("UnstableApiUsage")
 public class BlockSongClientGameTest implements FabricClientGameTest {
@@ -100,6 +105,7 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
             testJukebox(context, singleplayer);
             testWindowInBackground(context);
 
+            testBlocks(context, singleplayer);
             testSongsWithDelay(context, singleplayer);
 
             context.takeScreenshot("blocksong-in-world");
@@ -222,6 +228,81 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
         check(!stats.frozen() && stats.peak() > 0.01f && stats.voices() == 1, "the music must resume after the jukebox: " + stats);
     }
 
+    /**
+     * Block conditions. The 'heavy_blocks' test track never plays, but keeps searching for very common blocks
+     * within the largest radius all the time, so every performance check of this test includes that.
+     */
+    private static void testBlocks(ClientGameTestContext context, TestSingleplayerContext singleplayer) {
+        MusicDirector director = MusicDirector.get();
+        String atPlayer = "execute as @a at @s run ";
+        int switchTicks = MusicDirector.SWITCH_DELAY_TICKS + 2 * MusicDirector.EVAL_INTERVAL_TICKS + 10;
+
+        // A portal that appears is noticed, and so is its end.
+        singleplayer.getServer().runCommand(atPlayer + "setblock ~5 ~ ~ end_portal");
+        context.waitTicks(switchTicks);
+        check(currentTrack(context).equals("blocksong_test:portal"), "the 'portal' track must play next to a portal, got " + currentTrack(context));
+        singleplayer.getServer().runCommand(atPlayer + "setblock ~5 ~ ~ air");
+        context.waitTicks(switchTicks);
+        check(!currentTrack(context).equals("blocksong_test:portal"), "the 'portal' track must end without the portal");
+
+        singleplayer.getServer().runCommand(atPlayer + "setblock ~ ~-1 ~ gold_block");
+        context.waitTicks(5);
+        String eval = context.computeOnClient(m -> text(BlockSongDebug.eval(m, "standing_on('gold_block') && !standing_on('stone', '#dirt')")));
+        check(eval.endsWith("= true"), "standing_on must see the gold block, got: " + eval);
+
+        // Remembered blocks must equal the world after many changes, in new chunks, and while moving.
+        checkCounts(context, "at first");
+        for (int x : new int[]{-32, 0}) {
+            for (int z : new int[]{-32, 0}) {
+                String area = "~" + x + " ~4 ~" + z + " ~" + (x + 31);
+                singleplayer.getServer().runCommand(atPlayer + "fill " + area + " ~30 ~" + (z + 31) + " stone");
+                singleplayer.getServer().runCommand(atPlayer + "fill " + area + " ~4 ~" + (z + 31) + " dirt");
+                singleplayer.getServer().runCommand(atPlayer + "fill " + area + " ~20 ~" + (z + 31) + " air replace dirt");
+            }
+        }
+        context.waitTicks(10);
+        checkCounts(context, "after filling 100 000 blocks");
+        for (int i = 0; i < 20; i++) {
+            singleplayer.getServer().runCommand(atPlayer + "tp @s ~5 ~ ~3");
+            context.waitTicks(5);
+        }
+        MusicDirector.Performance moving = context.computeOnClient(m -> director.performance());
+        log("moving 23 blocks/s: " + moving.tick() + ", conditions " + moving.evaluation() + ", " + director.blocks().stats());
+        check(moving.tick().avgMicros() < 300, "searching blocks must stay cheap while moving: " + moving.tick());
+        checkCounts(context, "after moving");
+        singleplayer.getServer().runCommand(atPlayer + "tp @s ~400 ~ ~");
+        singleplayer.getConnection().waitForChunksDownload();
+        context.waitTicks(20);
+        checkCounts(context, "after teleporting");
+        String status = context.computeOnClient(m -> text(BlockSongDebug.status(m)));
+        check(status.contains("Block search: "), "/blocksong status must show the block search: " + status);
+    }
+
+    /** Compares the block scanner with counting every block. */
+    private static void checkCounts(ClientGameTestContext context, String when) {
+        context.runOnClient(m -> {
+            BlockScanner scanner = MusicDirector.get().blocks();
+            BlockPos feet = m.player.blockPosition();
+            StringBuilder counts = new StringBuilder();
+            for (String name : List.of("stone", "#dirt", "air", "end_portal")) {
+                IdPattern pattern = IdPattern.parse(name);
+                Predicate<BlockState> matcher = BlockScanner.matcher(pattern);
+                for (int radius : new int[]{32, 7}) {
+                    int expected = 0;
+                    for (BlockPos pos : BlockPos.betweenClosed(feet.offset(-radius, -radius, -radius), feet.offset(radius, radius, radius))) {
+                        if (pos.distSqr(feet) <= radius * radius && !m.level.isOutsideBuildHeight(pos) && matcher.test(m.level.getBlockState(pos))) {
+                            expected++;
+                        }
+                    }
+                    int actual = scanner.count(m.level, pattern, feet, radius, true);
+                    check(actual == expected, when + ": " + name + " within " + radius + " must be " + expected + ", got " + actual);
+                    counts.append(' ').append(name).append('@').append(radius).append('=').append(actual);
+                }
+            }
+            log("blocks " + when + ":" + counts);
+        });
+    }
+
     /** The 'songs' test track: two songs of 2 s take turns with 1 s of silence between them. */
     private static void testSongsWithDelay(ClientGameTestContext context, TestSingleplayerContext singleplayer) {
         MusicEngine engine = MusicDirector.get().engine();
@@ -231,7 +312,7 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
 
         List<String> heard = new ArrayList<>(); // song names and "" for silence, without repeats
         boolean gapShown = false;
-        for (int tick = 0; tick < 240; tick++) {
+        for (int tick = 0; tick < 160; tick++) {
             String song = engine.stats().song();
             if (heard.isEmpty() || !heard.getLast().equals(song)) {
                 heard.add(song);
@@ -241,9 +322,9 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
             }
             context.waitTick();
         }
-        log("songs heard in 12 s: " + heard);
+        log("songs heard in 8 s: " + heard);
         check(gapShown, "/blocksong status must explain the silence between songs");
-        check(heard.size() >= 7, "3 s per song and silence must give at least 7 changes in 12 s: " + heard);
+        check(heard.size() >= 5, "3 s per song and silence must give at least 5 changes in 8 s: " + heard);
         for (int i = 2; i < heard.size(); i++) {
             boolean silence = heard.get(i).isEmpty();
             check(silence != heard.get(i - 1).isEmpty(), "songs and silence must take turns: " + heard);

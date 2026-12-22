@@ -8,6 +8,8 @@
     "BossHealthOverlayAccessor",
     "ClientAdvancementsAccessor",
     "ClientLevelAccessor",
+    "ClientLevelMixin",
+    "LevelChunkMixin",
     "LevelEventHandlerAccessor",
     "MusicManagerMixin",
     "SoundEngineMixin"

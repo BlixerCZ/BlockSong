@@ -52,6 +52,15 @@ public enum Variable {
         return id;
     }
 
+    /** Rough price of reading it, compared to a simple one (1); decides the order of tests in a condition. */
+    int cost() {
+        return switch (this) {
+            case BIOME, RAIN_HERE, SNOW_HERE -> 4;
+            case SKY_VISIBLE, SKY_LIGHT, BLOCK_LIGHT, DIMENSION -> 2;
+            default -> 1;
+        };
+    }
+
     /** The name used in scripts, e.g. {@code is_day}. */
     public String scriptName() {
         return name().toLowerCase(Locale.ROOT);

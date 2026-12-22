@@ -1,6 +1,7 @@
 package dev.blocksong.debug;
 
 import dev.blocksong.audio.MusicEngine;
+import dev.blocksong.blocks.BlockScanner;
 import dev.blocksong.config.BlockSongConfig;
 import dev.blocksong.config.ConfigManager;
 import dev.blocksong.music.GameEnvironment;
@@ -74,6 +75,11 @@ public final class BlockSongDebug {
         lines.add(label("Structures: ").append(Component.literal(!structures.available()
                 ? "unknown (multiplayer)"
                 : structures.ids().isEmpty() ? "none here" : String.join(", ", structures.ids())).withStyle(ChatFormatting.WHITE)));
+        BlockScanner.Stats blocks = director.blocks().stats();
+        if (blocks.patterns() > 0) {
+            lines.add(label("Block search: ").append(Component.literal(String.format(Locale.ROOT, "%d block type(s) or tag(s), %d chunk sections read, %d waiting",
+                    blocks.patterns(), blocks.sections(), blocks.waiting())).withStyle(ChatFormatting.WHITE)));
+        }
         lines.add(label("Tracks: ").append(Component.literal(library.tracks().size() + " loaded, "
                 + library.disabled().size() + " disabled, " + library.errors().size() + " with errors").withStyle(ChatFormatting.WHITE)));
         for (TrackLibrary.LoadError error : library.errors()) {
@@ -92,7 +98,7 @@ public final class BlockSongDebug {
             return List.of(error("Join a world first."));
         }
         MusicDirector director = MusicDirector.get();
-        GameEnvironment env = new GameEnvironment(minecraft, director.structures().snapshot());
+        GameEnvironment env = new GameEnvironment(minecraft, director);
         TrackDefinition current = director.currentTrack();
         List<Component> lines = new ArrayList<>();
         lines.add(header("tracks (highest priority first; the first match plays)"));
@@ -122,7 +128,7 @@ public final class BlockSongDebug {
         if (minecraft.level == null || minecraft.player == null) {
             return List.of(error("Join a world first."));
         }
-        GameEnvironment env = new GameEnvironment(minecraft, MusicDirector.get().structures().snapshot());
+        GameEnvironment env = new GameEnvironment(minecraft, MusicDirector.get());
         List<Component> lines = new ArrayList<>();
         lines.add(header("variables"));
         for (Variable v : Variable.values()) {
@@ -154,7 +160,7 @@ public final class BlockSongDebug {
             return List.of(error("Join a world first."));
         }
         try {
-            Object value = expression.evaluate(new GameEnvironment(minecraft, MusicDirector.get().structures().snapshot()));
+            Object value = expression.evaluate(new GameEnvironment(minecraft, MusicDirector.get()));
             Object shown = value instanceof Double d ? format(d) : value instanceof String s ? "'" + s + "'" : value;
             return List.of(Component.literal(source + " = ").withStyle(ChatFormatting.GRAY)
                     .append(Component.literal(String.valueOf(shown)).withStyle(valueColor(shown))));

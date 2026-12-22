@@ -47,9 +47,10 @@ common/        loader-independent code, compiled against plain vanilla Minecraft
   script/expr/ condition language: lexer, parser, type-checking compiler (no Minecraft classes)
   music/       MusicDirector (picks what plays), GameEnvironment (game state for conditions),
                JukeboxTracker (pauses the music for jukeboxes), StructureTracker (asks the integrated server which structures the player is in)
+  blocks/      BlockScanner (remembers where the blocks scripts ask about are)
   config/      player settings in config/blocksong.json
   debug/       output of the /blocksong command
-  mixin/       mixins into vanilla classes (MusicManager, SoundEngine) and accessors
+  mixin/       mixins into vanilla classes (MusicManager, SoundEngine, ClientLevel, LevelChunk) and accessors
   platform/    Platform service interface implemented by each loader
   resources/resourcepacks/examples/   built-in example pack (tracks + .ogg loops)
 fabric/        Fabric entrypoint (tick, reload listener, built-in pack, /blocksong), client gametest
@@ -68,6 +69,13 @@ that moves from song to song on the exact frame; `MusicDirector` loads the next 
 
 The OpenAL context belongs to Minecraft's `SoundEngine`, so `SoundEngineMixin` stops the output before
 the engine destroys it (F3+T, device change, quit) and restarts it afterwards; playback state survives.
+
+### How block conditions work
+
+For every block or tag in use, `BlockScanner` keeps one bit per block for the chunk sections around the
+player. A section is read once: its palette rules most of them out, the others are read within 0.25 ms per
+tick. Mixins into `LevelChunk` and `ClientLevel` report block changes and loaded chunks from then on. An
+answer is only counted again when the player has moved to another block or something relevant has changed.
 
 ### Adding NeoForge later
 

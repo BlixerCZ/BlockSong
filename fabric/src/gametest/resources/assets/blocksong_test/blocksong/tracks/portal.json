@@ -1,0 +1,7 @@
+{
+  "priority": 10004,
+  "when": "block_nearby('end_portal', 12)",
+  "music": "blocksong_test:low",
+  "fade_in": 0,
+  "fade_out": 0.5
+}

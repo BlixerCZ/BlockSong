@@ -1,5 +1,6 @@
 package dev.blocksong.music;
 
+import dev.blocksong.blocks.BlockScanner;
 import dev.blocksong.mixin.BossHealthOverlayAccessor;
 import dev.blocksong.mixin.ClientAdvancementsAccessor;
 import dev.blocksong.script.expr.Environment;
@@ -21,6 +22,7 @@ import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 
 import java.util.Collection;
@@ -28,6 +30,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 /**
  * Script environment backed by the client's current world. Create a new one for every evaluation:
@@ -36,12 +39,15 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class GameEnvironment implements Environment {
     private static final Map<IdPattern, TagKey<Biome>> BIOME_TAGS = new ConcurrentHashMap<>();
     private static final Map<IdPattern, TagKey<EntityType<?>>> ENTITY_TAGS = new ConcurrentHashMap<>();
+    private static final Map<IdPattern, Predicate<BlockState>> BLOCKS = new ConcurrentHashMap<>();
     private static final Map<IdPattern, Identifier> IDS = new ConcurrentHashMap<>();
 
     private final Minecraft minecraft;
     private final ClientLevel level;
     private final LocalPlayer player;
     private final StructureTracker.Snapshot structures;
+    private final BlockScanner blocks;
+    private final boolean scanNow;
     private final boolean justJoined;
     private boolean incomplete;
     private final BlockPos feet;
@@ -49,16 +55,22 @@ public final class GameEnvironment implements Environment {
     private Holder<Biome> biome;
     private final Map<String, Integer> entityCounts = new HashMap<>();
 
-    /** Requires {@code minecraft.level} and {@code minecraft.player} to be non-null. */
-    public GameEnvironment(Minecraft minecraft, StructureTracker.Snapshot structures) {
-        this(minecraft, structures, false);
+    /**
+     * For one-off questions like the debug commands: blocks are searched right away if necessary.
+     * Requires {@code minecraft.level} and {@code minecraft.player} to be non-null.
+     */
+    public GameEnvironment(Minecraft minecraft, MusicDirector director) {
+        this(minecraft, director.structures().snapshot(), director.blocks(), true, false);
     }
 
     /**
+     * @param scanNow    false to search blocks bit by bit over the next ticks
      * @param justJoined true if the server may not have sent everything about the player yet, see
      *                   {@link #isIncomplete()}
      */
-    GameEnvironment(Minecraft minecraft, StructureTracker.Snapshot structures, boolean justJoined) {
+    GameEnvironment(Minecraft minecraft, StructureTracker.Snapshot structures, BlockScanner blocks, boolean scanNow, boolean justJoined) {
+        this.blocks = blocks;
+        this.scanNow = scanNow;
         this.justJoined = justJoined;
         this.minecraft = minecraft;
         this.level = minecraft.level;
@@ -174,6 +186,26 @@ public final class GameEnvironment implements Environment {
     }
 
     @Override
+    public int blockCount(IdPattern type, double radius) {
+        int count = blocks.count(level, type, feet, radius, scanNow);
+        if (justJoined && blocks.isWaiting(type)) {
+            incomplete = true;
+        }
+        return count;
+    }
+
+    @Override
+    public boolean standingOn(List<IdPattern> wanted) {
+        BlockState state = player.getBlockStateOn();
+        for (IdPattern p : wanted) {
+            if (BLOCKS.computeIfAbsent(p, BlockScanner::matcher).test(state)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
     public boolean advancementDone(IdPattern advancement) {
         ClientAdvancements advancements = player.connection.getAdvancements();
         if (justJoined && advancements.getTree().nodes().isEmpty()) {
@@ -189,8 +221,8 @@ public final class GameEnvironment implements Environment {
     }
 
     /**
-     * True if a condition asked for something the server hasn't sent yet (the player's advancements, right
-     * after joining), so the result can't be trusted.
+     * True if a condition asked for something not known yet right after joining (the player's advancements,
+     * blocks around the player), so the result can't be trusted.
      */
     boolean isIncomplete() {
         return incomplete;

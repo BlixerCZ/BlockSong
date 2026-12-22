@@ -3,6 +3,7 @@ package dev.blocksong.script.expr;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -13,11 +14,15 @@ import java.util.stream.Stream;
  * {@code in_biome('#minecraft:is_ocean') && is_night && y > 50}.
  *
  * <p>Compilation checks syntax, names and types up front, so a script error is reported once when
- * the resource pack loads, never while playing. Evaluation is allocation-free closures.
+ * the resource pack loads, never while playing. Evaluation is allocation-free closures. Operands of
+ * {@code &&} and {@code ||} are tested from the cheapest to the most expensive, whatever their order in
+ * the script, and stop as soon as the result is certain.
  */
 public final class Expression {
     /** Largest radius accepted by entity functions, to keep entity scans cheap. */
     public static final double MAX_ENTITY_RADIUS = 128;
+    /** Largest radius accepted by block functions. The number of blocks grows with its third power. */
+    public static final double MAX_BLOCK_RADIUS = 32;
 
     private final String source;
     private final Compiled compiled;
@@ -76,7 +81,7 @@ public final class Expression {
         return FUNCTIONS.values().stream().map(f -> f.signature() + "  " + f.description()).toList();
     }
 
-    private record FunctionSpec(String signature, String description, FunctionCompiler compiler) {
+    private record FunctionSpec(String signature, String description, int cost, FunctionCompiler compiler) {
         String name() {
             return signature.substring(0, signature.indexOf('('));
         }
@@ -89,53 +94,70 @@ public final class Expression {
 
     private static final Map<String, FunctionSpec> FUNCTIONS = new LinkedHashMap<>();
 
-    private static void register(String signature, String description, FunctionCompiler compiler) {
-        FunctionSpec spec = new FunctionSpec(signature, description, compiler);
+    /** @param cost rough price of a call, compared to reading a simple variable (1) */
+    private static void register(String signature, String description, int cost, FunctionCompiler compiler) {
+        FunctionSpec spec = new FunctionSpec(signature, description, cost, compiler);
         FUNCTIONS.put(spec.name(), spec);
     }
 
     static {
-        register("in_biome(id, ...)", "the player is in one of these biomes; ids or #tags", (c, call) -> {
+        register("in_biome(id, ...)", "the player is in one of these biomes; ids or #tags", 4, (c, call) -> {
             List<IdPattern> ids = c.idArgs(call, true);
             return Compiled.bool(env -> env.inBiome(ids));
         });
-        register("in_dimension(id, ...)", "the player is in one of these dimensions", (c, call) -> {
+        register("in_dimension(id, ...)", "the player is in one of these dimensions", 2, (c, call) -> {
             List<IdPattern> ids = c.idArgs(call, false);
             return Compiled.bool(env -> env.inDimension(ids));
         });
-        register("in_structure(id, ...)", "the player is inside one of these structures; ids or #tags (singleplayer)", (c, call) -> {
+        register("in_structure(id, ...)", "the player is inside one of these structures; ids or #tags (singleplayer)", 4, (c, call) -> {
             List<IdPattern> ids = c.idArgs(call, true);
             return Compiled.bool(env -> env.inStructure(ids));
         });
-        register("boss(id, ...)", "a boss bar of one of these entities is shown, e.g. boss('ender_dragon')", (c, call) -> {
+        register("boss(id, ...)", "a boss bar of one of these entities is shown, e.g. boss('ender_dragon')", 4, (c, call) -> {
             List<IdPattern> ids = c.idArgs(call, false);
             return Compiled.bool(env -> env.bossBar(ids));
         });
-        register("entity_nearby(id, radius)", "an entity of this type or #tag is within radius blocks", (c, call) -> {
+        register("entity_nearby(id, radius)", "an entity of this type or #tag is within radius blocks", 100, (c, call) -> {
             c.arity(call, 2, 2);
             IdPattern type = c.idArg(call.args().get(0), true);
-            double radius = c.radiusArg(call.args().get(1));
+            double radius = c.radiusArg(call.args().get(1), MAX_ENTITY_RADIUS);
             return Compiled.bool(env -> env.entityCount(type, radius) > 0);
         });
-        register("entity_count(id, radius)", "number of entities of this type or #tag within radius blocks", (c, call) -> {
+        register("entity_count(id, radius)", "number of entities of this type or #tag within radius blocks", 100, (c, call) -> {
             c.arity(call, 2, 2);
             IdPattern type = c.idArg(call.args().get(0), true);
-            double radius = c.radiusArg(call.args().get(1));
+            double radius = c.radiusArg(call.args().get(1), MAX_ENTITY_RADIUS);
             return Compiled.num(env -> env.entityCount(type, radius));
         });
-        register("advancement(id)", "the player has completed this advancement, e.g. advancement('end/kill_dragon')", (c, call) -> {
+        register("block_nearby(id, radius)", "a block of this type or #tag is within radius blocks (up to 32)", 20, (c, call) -> {
+            c.arity(call, 2, 2);
+            IdPattern type = c.idArg(call.args().get(0), true);
+            double radius = c.radiusArg(call.args().get(1), MAX_BLOCK_RADIUS);
+            return Compiled.bool(env -> env.blockCount(type, radius) > 0);
+        });
+        register("block_count(id, radius)", "number of blocks of this type or #tag within radius blocks (up to 32)", 20, (c, call) -> {
+            c.arity(call, 2, 2);
+            IdPattern type = c.idArg(call.args().get(0), true);
+            double radius = c.radiusArg(call.args().get(1), MAX_BLOCK_RADIUS);
+            return Compiled.num(env -> env.blockCount(type, radius));
+        });
+        register("standing_on(id, ...)", "the player stands on one of these blocks; ids or #tags", 6, (c, call) -> {
+            List<IdPattern> ids = c.idArgs(call, true);
+            return Compiled.bool(env -> env.standingOn(ids));
+        });
+        register("advancement(id)", "the player has completed this advancement, e.g. advancement('end/kill_dragon')", 8, (c, call) -> {
             c.arity(call, 1, 1);
             IdPattern id = c.idArg(call.args().get(0), false);
             return Compiled.bool(env -> env.advancementDone(id));
         });
-        register("between(value, min, max)", "min <= value <= max", (c, call) -> {
+        register("between(value, min, max)", "min <= value <= max", 1, (c, call) -> {
             NumFn[] a = c.numberArgs(call, 3, 3);
             return Compiled.bool(env -> {
                 double v = a[0].eval(env);
                 return v >= a[1].eval(env) && v <= a[2].eval(env);
             });
         });
-        register("min(a, b, ...)", "smallest number", (c, call) -> {
+        register("min(a, b, ...)", "smallest number", 1, (c, call) -> {
             NumFn[] a = c.numberArgs(call, 2, Integer.MAX_VALUE);
             return Compiled.num(env -> {
                 double m = a[0].eval(env);
@@ -145,7 +167,7 @@ public final class Expression {
                 return m;
             });
         });
-        register("max(a, b, ...)", "largest number", (c, call) -> {
+        register("max(a, b, ...)", "largest number", 1, (c, call) -> {
             NumFn[] a = c.numberArgs(call, 2, Integer.MAX_VALUE);
             return Compiled.num(env -> {
                 double m = a[0].eval(env);
@@ -155,11 +177,11 @@ public final class Expression {
                 return m;
             });
         });
-        register("clamp(value, min, max)", "value limited to the range min..max", (c, call) -> {
+        register("clamp(value, min, max)", "value limited to the range min..max", 1, (c, call) -> {
             NumFn[] a = c.numberArgs(call, 3, 3);
             return Compiled.num(env -> Math.max(a[1].eval(env), Math.min(a[2].eval(env), a[0].eval(env))));
         });
-        register("abs(value)", "absolute value", (c, call) -> {
+        register("abs(value)", "absolute value", 1, (c, call) -> {
             NumFn[] a = c.numberArgs(call, 1, 1);
             return Compiled.num(env -> Math.abs(a[0].eval(env)));
         });
@@ -272,20 +294,12 @@ public final class Expression {
             if (op == Token.Kind.EQ || op == Token.Kind.NE) {
                 return equality(b);
             }
+            if (op == Token.Kind.AND || op == Token.Kind.OR) {
+                return logic(b);
+            }
             Compiled l = compile(b.left());
             Compiled r = compile(b.right());
             String name = "'" + symbol(op) + "'";
-            switch (op) {
-                case AND, OR -> {
-                    BoolFn lf = expect(l, Type.BOOLEAN, b.left(), name).bool();
-                    BoolFn rf = expect(r, Type.BOOLEAN, b.right(), name).bool();
-                    return op == Token.Kind.AND
-                            ? Compiled.bool(env -> lf.eval(env) && rf.eval(env))
-                            : Compiled.bool(env -> lf.eval(env) || rf.eval(env));
-                }
-                default -> {
-                }
-            }
             NumFn lf = expect(l, Type.NUMBER, b.left(), name).num();
             NumFn rf = expect(r, Type.NUMBER, b.right(), name).num();
             return switch (op) {
@@ -299,6 +313,61 @@ public final class Expression {
                 case SLASH -> Compiled.num(env -> lf.eval(env) / rf.eval(env));
                 case PERCENT -> Compiled.num(env -> lf.eval(env) % rf.eval(env));
                 default -> throw error("Unsupported operator " + name, b);
+            };
+        }
+
+        /**
+         * A whole chain like {@code a && b && c}. Reading the game state has no side effects, so the order
+         * doesn't change the result: cheap operands go first and often spare the expensive ones.
+         */
+        private Compiled logic(Node.Binary b) throws ExpressionException {
+            List<Node> operands = new ArrayList<>();
+            flatten(b, b.op(), operands);
+            Map<BoolFn, Integer> costs = new IdentityHashMap<>();
+            BoolFn[] fns = new BoolFn[operands.size()];
+            for (int i = 0; i < fns.length; i++) {
+                Node operand = operands.get(i);
+                fns[i] = expect(compile(operand), Type.BOOLEAN, operand, "'" + symbol(b.op()) + "'").bool();
+                costs.put(fns[i], cost(operand));
+            }
+            Arrays.sort(fns, Comparator.comparingInt(costs::get)); // stable: equal costs keep their order
+            boolean and = b.op() == Token.Kind.AND;
+            if (fns.length == 2) {
+                BoolFn first = fns[0];
+                BoolFn second = fns[1];
+                return and ? Compiled.bool(env -> first.eval(env) && second.eval(env))
+                        : Compiled.bool(env -> first.eval(env) || second.eval(env));
+            }
+            return Compiled.bool(env -> {
+                for (BoolFn fn : fns) {
+                    if (fn.eval(env) != and) {
+                        return !and;
+                    }
+                }
+                return and;
+            });
+        }
+
+        private static void flatten(Node node, Token.Kind op, List<Node> operands) {
+            if (node instanceof Node.Binary b && b.op() == op) {
+                flatten(b.left(), op, operands);
+                flatten(b.right(), op, operands);
+            } else {
+                operands.add(node);
+            }
+        }
+
+        /** Rough price of evaluating a node that compiles. */
+        private static int cost(Node node) {
+            return switch (node) {
+                case Node.NumberLit n -> 0;
+                case Node.StringLit s -> 0;
+                case Node.BoolLit b -> 0;
+                case Node.Variable v -> findVariable(v.name()).cost();
+                case Node.Call call -> FUNCTIONS.get(call.name()).cost() + call.args().stream().mapToInt(Compiler::cost).sum();
+                case Node.Unary u -> cost(u.operand());
+                case Node.Binary b -> cost(b.left()) + cost(b.right());
+                case Node.Conditional c -> cost(c.condition()) + Math.max(cost(c.ifTrue()), cost(c.ifFalse()));
             };
         }
 
@@ -403,15 +472,15 @@ public final class Expression {
             return id;
         }
 
-        double radiusArg(Node arg) throws ExpressionException {
+        double radiusArg(Node arg, double max) throws ExpressionException {
             double r;
             if (arg instanceof Node.NumberLit n) {
                 r = n.value();
             } else {
                 throw error("The radius must be a number like 32", arg);
             }
-            if (r <= 0 || r > MAX_ENTITY_RADIUS) {
-                throw error("The radius must be between 1 and " + (int) MAX_ENTITY_RADIUS, arg);
+            if (r <= 0 || r > max) {
+                throw error("The radius must be between 1 and " + (int) max, arg);
             }
             return r;
         }

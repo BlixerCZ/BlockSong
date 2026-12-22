@@ -2,6 +2,7 @@ package dev.blocksong.music;
 
 import dev.blocksong.BlockSong;
 import dev.blocksong.audio.MusicEngine;
+import dev.blocksong.blocks.BlockScanner;
 import dev.blocksong.config.ConfigManager;
 import dev.blocksong.perf.TimingWindow;
 import dev.blocksong.script.TrackDefinition;
@@ -58,7 +59,7 @@ public final class MusicDirector {
     public static final int SWITCH_DELAY_TICKS = 20;
     /**
      * The server sends the player's advancements shortly after joining, or not at all if there are none
-     * yet. Conditions that ask for them wait this long.
+     * yet. Conditions that ask for them, or for blocks still being searched, wait this long.
      */
     private static final int JOIN_GRACE_TICKS = 40;
     /** Timing statistics cover the last 10 seconds. */
@@ -73,6 +74,7 @@ public final class MusicDirector {
     private final MusicEngine engine = new MusicEngine();
     private final StructureTracker structures = new StructureTracker();
     private final JukeboxTracker jukeboxes = new JukeboxTracker();
+    private final BlockScanner blocks = new BlockScanner();
     private final Set<String> reportedRuntimeErrors = new HashSet<>();
     private final ExecutorService loader = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "BlockSong Loader");
@@ -147,6 +149,10 @@ public final class MusicDirector {
         return structures;
     }
 
+    public BlockScanner blocks() {
+        return blocks;
+    }
+
     /** True while BlockSong is in charge of the music, so vanilla music must stay silent. */
     public boolean isActive() {
         return current != null;
@@ -194,6 +200,8 @@ public final class MusicDirector {
         updateJukeboxPause(minecraft);
         profiler.push("structures");
         structures.tick(minecraft);
+        profiler.popPush("blocks");
+        blocks.tick(minecraft.level);
         profiler.pop();
         finishLoading();
         continuePlayback(minecraft);
@@ -216,7 +224,7 @@ public final class MusicDirector {
         profiler.push("evaluate");
         long evalStart = System.nanoTime();
         GameEnvironment env = here == TrackDefinition.Context.WORLD
-                ? new GameEnvironment(minecraft, structures.snapshot(), ticksInWorld < JOIN_GRACE_TICKS) : null;
+                ? new GameEnvironment(minecraft, structures.snapshot(), blocks, false, ticksInWorld < JOIN_GRACE_TICKS) : null;
         TrackDefinition best = select(library.tracks(), here, env);
         evaluationTimes.add(System.nanoTime() - evalStart);
         profiler.pop();

@@ -1,0 +1,5 @@
+{
+  "priority": 20000,
+  "when": "block_count('stone', 32) < 0 || block_count('#dirt', 32) < 0 || block_count('air', 32) < 0 || block_nearby('diamond_block', 32)",
+  "music": "blocksong_test:high"
+}

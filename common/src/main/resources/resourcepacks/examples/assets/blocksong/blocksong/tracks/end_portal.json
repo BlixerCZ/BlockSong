@@ -1,0 +1,5 @@
+{
+  "priority": 120,
+  "when": "block_nearby('end_portal', 12)",
+  "music": "blocksong:example/predragon"
+}

@@ -129,9 +129,32 @@ Ids may leave out `minecraft:`. Where tags are allowed, write them with `#`, e.g
 | `entity_nearby(id, radius)` | An entity of this type or `#tag` is within `radius` blocks (1–128) |
 | `entity_count(id, radius)` | How many such entities are within `radius` blocks |
 | `boss(id, ...)` | A boss bar of this entity is shown, e.g. `boss('wither')`; `boss('raid')` for raids |
+| `block_nearby(id, radius)` | A block of this type or `#tag` is within `radius` blocks (1–32), see [below](#blocks) |
+| `block_count(id, radius)` | How many such blocks are within `radius` blocks |
+| `standing_on(id, ...)` | The player stands on one of these blocks (ids or `#tags`) |
 | `advancement(id)` | The player has completed this advancement, see [below](#advancements) |
 | `between(v, min, max)` | `min <= v <= max` |
 | `min(a, b, ...)` `max(a, b, ...)` `clamp(v, min, max)` `abs(v)` | Math |
+
+### Blocks
+
+This plays portal music once a nearby End portal has been activated, because its `end_portal` blocks
+appear only then:
+
+```json
+{
+  "priority": 120,
+  "when": "block_nearby('end_portal', 12)",
+  "music": "mymusic:portal"
+}
+```
+
+- Blocks count through walls and underground, up to 32 blocks away. Works on servers too.
+- Common blocks tell about the surroundings: `block_count('#minecraft:logs', 24) > 60` is a dense forest.
+- Block states like `lit=true` can't be tested, only the kind of block.
+- BlockSong remembers where the blocks are and only looks at what changes, so asking for them all the time
+  is fine. After entering a world or teleporting it takes a moment until all of them are found.
+- A misspelled id is never found. Check it with `/blocksong eval block_count('...', 32)`.
 
 ### Advancements
 
@@ -151,6 +174,12 @@ This plays special music in the End until the dragon is defeated:
   add their own (`mypack:some/id`). In game, `/advancement grant @s only ` suggests all of them (needs cheats).
 - A misspelled id can't be reported as an error, it is just always false. Check it with
   `/blocksong eval advancement('...')`.
+
+### Order and speed
+
+The parts of `&&` and `||` may be written in any order. BlockSong tests the cheap ones first and stops as
+soon as the result is certain: in `entity_nearby('warden', 48) && y < 0` it looks for a Warden only below
+`y = 0`. So adding a simple condition such as `in_dimension(...)` or `y < 0` makes a rule faster.
 
 ### Examples
 
