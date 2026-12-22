@@ -21,6 +21,7 @@ class ExpressionTest {
         String dimension = "minecraft:overworld";
         Map<String, Integer> entities = Map.of();
         int entityQueries;
+        Set<String> advancements = Set.of();
 
         FakeEnv set(Variable v, Object value) {
             vars.put(v, value);
@@ -70,6 +71,11 @@ class ExpressionTest {
         @Override
         public boolean bossBar(List<IdPattern> ids) {
             return false;
+        }
+
+        @Override
+        public boolean advancementDone(IdPattern id) {
+            return advancements.contains(id.id());
         }
     }
 
@@ -131,6 +137,16 @@ class ExpressionTest {
         assertTrue(eval("entity_nearby('warden', 32)", env));
         assertTrue(eval("entity_count('#raiders', 48) >= 3", env));
         assertFalse(eval("entity_nearby('minecraft:zombie', 16)", env));
+    }
+
+    @Test
+    void advancements() throws Exception {
+        FakeEnv env = new FakeEnv();
+        env.advancements = Set.of("minecraft:end/kill_dragon", "mypack:secret");
+        assertTrue(eval("advancement('end/kill_dragon') && advancement('mypack:secret')", env));
+        assertTrue(eval("!advancement('story/enter_the_end')", env));
+        assertTrue(errorOf("advancement('#end')").contains("Tags"));
+        assertTrue(errorOf("advancement('a', 'b')").contains("takes 1 argument"));
     }
 
     @Test

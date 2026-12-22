@@ -22,6 +22,7 @@ import java.util.Set;
  * {
  *   "priority": 10,
  *   "when": "in_dimension('overworld') && is_night",    // or a list, all must be true
+ *   "context": "menu",                                   // instead of "when", for "menu" and "credits" music
  *   "music": "blocksong:example/night",                  // or a list of alternatives: ["a:x", "a:y"]
  *                                                        // or "layers": [{"sound": "...", "volume": 0.8}]
  *   "loop_delay": [30, 90],                              // optional; seconds between songs, or a single number
@@ -34,7 +35,7 @@ public final class TrackParser {
     public static final float DEFAULT_FADE_SECONDS = 2f;
     private static final float MAX_FADE_SECONDS = 60f;
     private static final float MAX_DELAY_SECONDS = 3600f;
-    private static final Set<String> FIELDS = Set.of("priority", "when", "music", "layers", "loop_delay", "volume", "fade_in", "fade_out", "enabled");
+    private static final Set<String> FIELDS = Set.of("context", "priority", "when", "music", "layers", "loop_delay", "volume", "fade_in", "fade_out", "enabled");
     private static final Set<String> LAYER_FIELDS = Set.of("sound", "volume");
 
     private TrackParser() {
@@ -60,17 +61,39 @@ public final class TrackParser {
             return null;
         }
         int priority = obj.has("priority") ? integer(obj, "priority") : 0;
-        Expression when = condition(obj);
+        TrackDefinition.Context context = context(obj);
+        Expression when = condition(obj, context);
         List<TrackDefinition.Song> songs = songs(obj);
         TrackDefinition.Delay loopDelay = loopDelay(obj);
         float volume = obj.has("volume") ? range(obj, "volume", 0, 1) : 1f;
         float fadeIn = obj.has("fade_in") ? range(obj, "fade_in", 0, MAX_FADE_SECONDS) : DEFAULT_FADE_SECONDS;
         float fadeOut = obj.has("fade_out") ? range(obj, "fade_out", 0, MAX_FADE_SECONDS) : DEFAULT_FADE_SECONDS;
-        return new TrackDefinition(id, source, priority, when, songs, loopDelay, volume, fadeIn, fadeOut);
+        return new TrackDefinition(id, source, context, priority, when, songs, loopDelay, volume, fadeIn, fadeOut);
     }
 
-    private static Expression condition(JsonObject obj) throws TrackParseException {
+    private static TrackDefinition.Context context(JsonObject obj) throws TrackParseException {
+        if (!obj.has("context")) {
+            return TrackDefinition.Context.WORLD;
+        }
+        List<String> names = new ArrayList<>();
+        for (TrackDefinition.Context context : TrackDefinition.Context.values()) {
+            if (isString(obj.get("context")) && obj.get("context").getAsString().equals(context.scriptName())) {
+                return context;
+            }
+            names.add("\"" + context.scriptName() + "\"");
+        }
+        throw new TrackParseException("\"context\" must be one of " + String.join(", ", names));
+    }
+
+    private static Expression condition(JsonObject obj, TrackDefinition.Context context) throws TrackParseException {
         JsonElement el = obj.get("when");
+        if (context != TrackDefinition.Context.WORLD) {
+            if (el != null) {
+                throw new TrackParseException("\"when\" can't be used with \"context\": \"" + context.scriptName()
+                        + "\": conditions describe the world, and there is none");
+            }
+            el = new JsonPrimitive("true");
+        }
         if (el == null) {
             throw new TrackParseException("Missing \"when\": the condition for playing this track (use \"true\" to always play)");
         }

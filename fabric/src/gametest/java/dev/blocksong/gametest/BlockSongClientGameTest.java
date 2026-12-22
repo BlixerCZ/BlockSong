@@ -11,6 +11,10 @@ import dev.blocksong.script.TrackLibrary;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.WinScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.sounds.Musics;
@@ -19,13 +23,15 @@ import net.minecraft.sounds.SoundSource;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 /**
  * Checks the music pipeline in a real client, using the test tracks in
  * {@code src/gametest/resources/assets/blocksong_test/blocksong/tracks}:
  * track loading and error reporting, choosing a track by its condition, switching when the condition
- * changes, volume handling, a sound engine reload, pausing for a jukebox, the volume in the background,
+ * changes, menu and credits music, advancements, volume handling, a sound engine reload, pausing for a jukebox, the volume in the background,
  * several songs with a delay between them, and stopping after leaving the world.
  */
 @SuppressWarnings("UnstableApiUsage")
@@ -33,8 +39,6 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
     @Override
     public void runTest(ClientGameTestContext context) {
         MusicDirector director = MusicDirector.get();
-        check(!context.computeOnClient(m -> director.isActive()), "BlockSong must be inactive on the title screen");
-
         TrackLibrary.Snapshot library = TrackLibrary.get().snapshot();
         log("tracks: " + library.tracks().stream().map(TrackDefinition::id).collect(Collectors.joining(", ")));
         check(hasTrack(library, "blocksong:overworld_day"), "the built-in examples pack must be loaded");
@@ -42,12 +46,15 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
         check(library.errors().size() == 1 && library.errors().getFirst().message().contains("did you mean 'is_day'"),
                 "exactly the broken test track must fail, with a suggestion; errors: " + library.errors());
 
+        testMenuAndCredits(context);
+
+        TestWorldSave save;
         try (TestSingleplayerContext singleplayer = context.worldBuilder().create()) {
+            save = singleplayer.getWorldSave();
             singleplayer.getServer().runCommand("time set noon");
             singleplayer.getConnection().waitForChunksRender();
-            // The gametest profile sets the music slider to 0.
-            context.runOnClient(m -> m.options.getSoundSourceOptionInstance(SoundSource.MUSIC).set(1.0));
-            context.waitTicks(40);
+            context.waitTicks(50);
+            testAdvancement(context, singleplayer);
 
             check(currentTrack(context).equals("blocksong_test:always"), "the 'always' test track must play at noon, got " + currentTrack(context));
             MusicEngine.Stats stats = director.engine().stats();
@@ -99,10 +106,74 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
         }
 
         context.waitTicks(40);
-        check(!context.computeOnClient(m -> director.isActive()), "BlockSong must be inactive after leaving the world");
+        check(currentTrack(context).equals("blocksong_test:menu"), "menu music must return after leaving the world, got " + currentTrack(context));
         MusicEngine.Stats stats = director.engine().stats();
         log("after leaving: " + stats);
+        check(stats.voices() == 1 && stats.song().equals("blocksong_test:low"), "only the menu music may be left after the fade-out: " + stats);
+
+        testAdvancementAfterRejoining(context, save);
+
+        // Without menu tracks, BlockSong stops and leaves the menu to vanilla music.
+        context.runOnClient(m -> TrackLibrary.get().onResourceManagerReload(ResourceManager.Empty.INSTANCE));
+        context.waitTicks(30);
+        stats = director.engine().stats();
+        check(!context.computeOnClient(m -> director.isActive()), "BlockSong must be inactive without a menu track");
         check(stats.voices() == 0, "all voices must be freed after the fade-out: " + stats);
+    }
+
+    /** The title screen and the credits play their own tracks, and change right away. */
+    private static void testMenuAndCredits(ClientGameTestContext context) {
+        MusicEngine engine = MusicDirector.get().engine();
+        // The gametest profile sets the music slider to 0.
+        context.runOnClient(m -> m.options.getSoundSourceOptionInstance(SoundSource.MUSIC).set(1.0));
+        context.waitTicks(20);
+        check(currentTrack(context).equals("blocksong_test:menu"), "the menu track must play on the title screen, got " + currentTrack(context));
+        MusicEngine.Stats stats = engine.stats();
+        log("title screen: " + stats);
+        check(stats.peak() > 0.01f, "menu music must be audible: " + stats);
+
+        context.setScreen(() -> new WinScreen(false, () -> { }));
+        context.waitTicks(3); // well below the delay for changes within a world
+        check(currentTrack(context).equals("blocksong_test:credits"), "the credits track must play during the credits, got " + currentTrack(context));
+        context.waitTicks(20);
+        stats = engine.stats();
+        log("credits: " + stats);
+        check(stats.song().equals("blocksong_test:high") && stats.voices() == 1, "only the credits music may play: " + stats);
+        check(context.computeOnClient(m -> m.getMusicManager().getCurrentMusicTranslationKey()) == null, "vanilla music must not play");
+
+        context.setScreen(TitleScreen::new);
+        context.waitTicks(3);
+        check(currentTrack(context).equals("blocksong_test:menu"), "the menu track must return after the credits, got " + currentTrack(context));
+    }
+
+    /** The 'before_dragon' test track plays until the player has the advancement. */
+    private static void testAdvancement(ClientGameTestContext context, TestSingleplayerContext singleplayer) {
+        check(currentTrack(context).equals("blocksong_test:before_dragon"), "the track for players without the advancement must play, got " + currentTrack(context));
+        singleplayer.getServer().runCommand("advancement grant @a only minecraft:end/kill_dragon");
+        context.waitTicks(MusicDirector.SWITCH_DELAY_TICKS + 2 * MusicDirector.EVAL_INTERVAL_TICKS + 15);
+        String eval = context.computeOnClient(m -> text(BlockSongDebug.eval(m, "advancement('end/kill_dragon')")));
+        check(eval.endsWith("= true"), "the completed advancement must be known, got: " + eval);
+        eval = context.computeOnClient(m -> text(BlockSongDebug.eval(m, "advancement('story/enter_the_end') || advancement('no/such_thing')")));
+        check(eval.endsWith("= false"), "other advancements must not count, got: " + eval);
+    }
+
+    /** Advancements arrive a moment after joining; a track that depends on them must not start by mistake. */
+    private static void testAdvancementAfterRejoining(ClientGameTestContext context, TestWorldSave save) {
+        Set<String> chosen = ConcurrentHashMap.newKeySet();
+        ClientTickEvents.END_CLIENT_TICK.register(m -> {
+            TrackDefinition track = MusicDirector.get().currentTrack();
+            if (track != null) {
+                chosen.add(track.id());
+            }
+        });
+        try (TestSingleplayerContext singleplayer = save.open()) {
+            singleplayer.getConnection().waitForChunksDownload();
+            context.waitTicks(60);
+            log("tracks chosen while rejoining: " + chosen);
+            check(!chosen.contains("blocksong_test:before_dragon"), "the track must not start before the advancements are known: " + chosen);
+            check(!currentTrack(context).equals("blocksong_test:menu"), "menu music must end in the world");
+        }
+        context.waitTicks(20);
     }
 
     /** A jukebox pauses the music; taking the disc out brings it back. */

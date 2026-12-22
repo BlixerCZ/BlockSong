@@ -6,6 +6,7 @@
   "mixins": [],
   "client": [
     "BossHealthOverlayAccessor",
+    "ClientAdvancementsAccessor",
     "ClientLevelAccessor",
     "LevelEventHandlerAccessor",
     "MusicManagerMixin",

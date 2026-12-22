@@ -1,11 +1,15 @@
 package dev.blocksong.music;
 
 import dev.blocksong.mixin.BossHealthOverlayAccessor;
+import dev.blocksong.mixin.ClientAdvancementsAccessor;
 import dev.blocksong.script.expr.Environment;
 import dev.blocksong.script.expr.IdPattern;
 import dev.blocksong.script.expr.Variable;
+import net.minecraft.advancements.AdvancementHolder;
+import net.minecraft.advancements.AdvancementProgress;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.LerpingBossEvent;
+import net.minecraft.client.multiplayer.ClientAdvancements;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -38,6 +42,8 @@ public final class GameEnvironment implements Environment {
     private final ClientLevel level;
     private final LocalPlayer player;
     private final StructureTracker.Snapshot structures;
+    private final boolean justJoined;
+    private boolean incomplete;
     private final BlockPos feet;
     private final BlockPos eyes;
     private Holder<Biome> biome;
@@ -45,6 +51,15 @@ public final class GameEnvironment implements Environment {
 
     /** Requires {@code minecraft.level} and {@code minecraft.player} to be non-null. */
     public GameEnvironment(Minecraft minecraft, StructureTracker.Snapshot structures) {
+        this(minecraft, structures, false);
+    }
+
+    /**
+     * @param justJoined true if the server may not have sent everything about the player yet, see
+     *                   {@link #isIncomplete()}
+     */
+    GameEnvironment(Minecraft minecraft, StructureTracker.Snapshot structures, boolean justJoined) {
+        this.justJoined = justJoined;
         this.minecraft = minecraft;
         this.level = minecraft.level;
         this.player = minecraft.player;
@@ -156,6 +171,29 @@ public final class GameEnvironment implements Environment {
             }
         }
         return false;
+    }
+
+    @Override
+    public boolean advancementDone(IdPattern advancement) {
+        ClientAdvancements advancements = player.connection.getAdvancements();
+        if (justJoined && advancements.getTree().nodes().isEmpty()) {
+            incomplete = true;
+            return false;
+        }
+        AdvancementHolder holder = advancements.get(id(advancement));
+        if (holder == null) {
+            return false; // the server only tells about completed advancements and the ones close to them
+        }
+        AdvancementProgress progress = ((ClientAdvancementsAccessor) advancements).blocksong$getProgress().get(holder);
+        return progress != null && progress.isDone();
+    }
+
+    /**
+     * True if a condition asked for something the server hasn't sent yet (the player's advancements, right
+     * after joining), so the result can't be trusted.
+     */
+    boolean isIncomplete() {
+        return incomplete;
     }
 
     private Holder<Biome> biome() {

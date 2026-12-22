@@ -74,6 +74,18 @@ class TrackParserTest {
     }
 
     @Test
+    void context() throws Exception {
+        assertEquals(TrackDefinition.Context.WORLD, parse("{\"when\": \"true\", \"music\": \"a:x\"}").context());
+        assertEquals(TrackDefinition.Context.WORLD, parse("{\"context\": \"world\", \"when\": \"true\", \"music\": \"a:x\"}").context());
+        assertEquals(TrackDefinition.Context.MENU, parse("{\"context\": \"menu\", \"music\": \"a:x\"}").context());
+        assertEquals(TrackDefinition.Context.CREDITS, parse("{\"context\": \"credits\", \"music\": [\"a:x\", \"a:y\"], \"loop_delay\": 5}").context());
+        assertTrue(errorOf("{\"context\": \"title\", \"music\": \"a:x\"}").contains("\"world\", \"menu\", \"credits\""));
+        assertTrue(errorOf("{\"context\": 1, \"music\": \"a:x\"}").contains("must be one of"));
+        assertTrue(errorOf("{\"context\": \"menu\", \"when\": \"is_day\", \"music\": \"a:x\"}").contains("can't be used with"));
+        assertTrue(errorOf("{\"context\": \"world\", \"music\": \"a:x\"}").contains("Missing \"when\""));
+    }
+
+    @Test
     void disabledTrack() throws Exception {
         assertNull(parse("{\"enabled\": false}"));
     }

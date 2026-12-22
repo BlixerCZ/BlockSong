@@ -98,7 +98,8 @@ public final class BlockSongDebug {
         lines.add(header("tracks (highest priority first; the first match plays)"));
         boolean chosen = false;
         for (TrackDefinition track : TrackLibrary.get().snapshot().tracks()) {
-            boolean match = director.test(track, env);
+            boolean inWorld = track.context() == TrackDefinition.Context.WORLD;
+            boolean match = inWorld && director.test(track, env);
             boolean playing = current != null && current.id().equals(track.id());
             MutableComponent line = Component.literal(match ? " ✔ " : " ✘ ").withStyle(match ? ChatFormatting.GREEN : ChatFormatting.DARK_GRAY)
                     .append(Component.literal(String.format(Locale.ROOT, "%5d ", track.priority())).withStyle(ChatFormatting.GRAY))
@@ -107,7 +108,7 @@ public final class BlockSongDebug {
                 line.append(Component.literal("  ♪ playing").withStyle(ChatFormatting.GREEN));
             }
             lines.add(line);
-            lines.add(Component.literal("         " + track.when().source()).withStyle(ChatFormatting.DARK_GRAY));
+            lines.add(Component.literal("         " + (inWorld ? track.when().source() : "context: " + track.context().scriptName())).withStyle(ChatFormatting.DARK_GRAY));
             chosen |= match;
         }
         if (lines.size() == 1) {

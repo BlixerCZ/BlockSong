@@ -123,6 +123,11 @@ public final class Expression {
             double radius = c.radiusArg(call.args().get(1));
             return Compiled.num(env -> env.entityCount(type, radius));
         });
+        register("advancement(id)", "the player has completed this advancement, e.g. advancement('end/kill_dragon')", (c, call) -> {
+            c.arity(call, 1, 1);
+            IdPattern id = c.idArg(call.args().get(0), false);
+            return Compiled.bool(env -> env.advancementDone(id));
+        });
         register("between(value, min, max)", "min <= value <= max", (c, call) -> {
             NumFn[] a = c.numberArgs(call, 3, 3);
             return Compiled.bool(env -> {

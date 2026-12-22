@@ -1,0 +1,7 @@
+{
+  "context": "menu",
+  "priority": 10000,
+  "music": "blocksong_test:low",
+  "fade_in": 0,
+  "fade_out": 0.5
+}

@@ -43,7 +43,8 @@ my_music_pack/
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `when` | yes | Condition, a string or a list of strings that must all be true. `"true"` always matches. |
+| `when` | yes, in a world | Condition, a string or a list of strings that must all be true. `"true"` always matches. |
+| `context` | no | Where the track plays: `"world"` (default), `"menu"` or `"credits"`, see [Menu and credits](#menu-and-credits). |
 | `music` | one of | Sound id to play, or a list of [alternative songs](#several-songs-and-pauses). |
 | `layers` | one of | Several sounds that play together, in sync: `["a:x", {"sound": "a:y", "volume": 0.5}]`. All stems should have the same length. |
 | `loop_delay` | no | Seconds of silence before the music plays again: a number, or a range like `[30, 90]` to pick from at random. `0`–`3600`, default `0` (a gapless loop). |
@@ -72,9 +73,27 @@ my_music_pack/
 - The delay stands still while a jukebox pauses the music.
 - During the silence `/blocksong status` shows how long it takes until the next song.
 
+### Menu and credits
+
+```json
+{
+  "context": "menu",
+  "music": ["mymusic:title_1", "mymusic:title_2"],
+  "loop_delay": 5
+}
+```
+
+- `"menu"` tracks play on the title screen and everywhere else outside of a world. The music goes on while
+  a world loads.
+- `"credits"` tracks play during the end poem and the credits, also when opened from the options.
+- They have no `when`, because conditions describe the world. All other fields work as usual; the track
+  with the highest `priority` plays.
+- Without such a track, vanilla's menu or credits music plays.
+
 ### Switching
 
 To avoid flickering at biome borders, a new winner must hold for **1 second** before the music changes.
+Entering or leaving a world and the credits changes it at once.
 
 ## Conditions
 
@@ -110,8 +129,28 @@ Ids may leave out `minecraft:`. Where tags are allowed, write them with `#`, e.g
 | `entity_nearby(id, radius)` | An entity of this type or `#tag` is within `radius` blocks (1–128) |
 | `entity_count(id, radius)` | How many such entities are within `radius` blocks |
 | `boss(id, ...)` | A boss bar of this entity is shown, e.g. `boss('wither')`; `boss('raid')` for raids |
+| `advancement(id)` | The player has completed this advancement, see [below](#advancements) |
 | `between(v, min, max)` | `min <= v <= max` |
 | `min(a, b, ...)` `max(a, b, ...)` `clamp(v, min, max)` `abs(v)` | Math |
+
+### Advancements
+
+`advancement('end/kill_dragon')` is true once the player has completed the advancement, also on servers.
+This plays special music in the End until the dragon is defeated:
+
+```json
+{
+  "priority": 150,
+  "when": "in_dimension('the_end') && !advancement('end/kill_dragon')",
+  "music": "mymusic:first_dragon"
+}
+```
+
+- Every player has their own advancements: on a server, only the player who defeated the dragon has this one.
+- Ids look like `story/enter_the_nether`, `nether/find_fortress` or `adventure/kill_a_mob`; data packs can
+  add their own (`mypack:some/id`). In game, `/advancement grant @s only ` suggests all of them (needs cheats).
+- A misspelled id can't be reported as an error, it is just always false. Check it with
+  `/blocksong eval advancement('...')`.
 
 ### Examples
 

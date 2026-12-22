@@ -6,7 +6,7 @@ packs) and multi-layer tracks whose stems fade in and out with the environment.
 
 **Current state:** Fabric 26.2, client-only. Music is chosen by track files in resource packs (JSON with
 a small condition language, see [docs/SCRIPTING.md](docs/SCRIPTING.md)); when no track matches, vanilla
-music plays. A built-in "BlockSong Examples" resource pack has rules for day, night, caves, the Deep Dark,
+music plays. The menu and the credits can have their own tracks too. A built-in "BlockSong Examples" resource pack has rules for day, night, caves, the Deep Dark,
 the Warden and bosses, with synthesized test loops.
 
 ## Settings

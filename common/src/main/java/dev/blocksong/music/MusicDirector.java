@@ -8,6 +8,7 @@ import dev.blocksong.script.TrackDefinition;
 import dev.blocksong.script.TrackLibrary;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.WinScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.Resource;
@@ -40,6 +41,9 @@ import java.util.concurrent.Executors;
  * ticks before the music changes, so walking along a biome border doesn't flip the music back and
  * forth. When no track matches, BlockSong steps aside and vanilla music plays.
  *
+ * <p>The menu and the credits have tracks of their own ({@link TrackDefinition.Context}); the music
+ * changes at once when the player gets there or back.
+ *
  * <p>Sound files are read and opened on a background thread; the old track keeps playing until the
  * new one is ready, then both crossfade on the same audio frame.
  *
@@ -52,6 +56,11 @@ import java.util.concurrent.Executors;
 public final class MusicDirector {
     public static final int EVAL_INTERVAL_TICKS = 5;
     public static final int SWITCH_DELAY_TICKS = 20;
+    /**
+     * The server sends the player's advancements shortly after joining, or not at all if there are none
+     * yet. Conditions that ask for them wait this long.
+     */
+    private static final int JOIN_GRACE_TICKS = 40;
     /** Timing statistics cover the last 10 seconds. */
     private static final int STATS_TICKS = 200;
     private static final int VOLUME_RAMP_MS = 50;
@@ -87,6 +96,8 @@ public final class MusicDirector {
     private @Nullable TrackDefinition pending;
     private long pendingSince;
     private long ticks;
+    private int ticksInWorld;
+    private TrackDefinition.@Nullable Context context;
     private int seenGeneration = -1;
     private int reportedGeneration = -1;
     private float lastVolume = -1f;
@@ -187,27 +198,33 @@ public final class MusicDirector {
         finishLoading();
         continuePlayback(minecraft);
 
+        TrackDefinition.Context here = contextOf(minecraft);
         if (minecraft.level == null || minecraft.player == null) {
-            pending = null;
-            if (current != null) {
-                switchTo(minecraft, null);
-            }
-            return;
+            ticksInWorld = 0;
+        } else {
+            ticksInWorld++;
+            reportLoadErrors(minecraft);
         }
-        reportLoadErrors(minecraft);
 
         TrackLibrary.Snapshot library = TrackLibrary.get().snapshot();
         boolean reloaded = library.generation() != seenGeneration;
-        if (!reloaded && ticks % EVAL_INTERVAL_TICKS != 0) {
+        boolean moved = here != context;
+        if (!reloaded && !moved && ticks % EVAL_INTERVAL_TICKS != 0) {
             return;
         }
-        seenGeneration = library.generation();
 
         profiler.push("evaluate");
         long evalStart = System.nanoTime();
-        TrackDefinition best = select(library.tracks(), new GameEnvironment(minecraft, structures.snapshot()));
+        GameEnvironment env = here == TrackDefinition.Context.WORLD
+                ? new GameEnvironment(minecraft, structures.snapshot(), ticksInWorld < JOIN_GRACE_TICKS) : null;
+        TrackDefinition best = select(library.tracks(), here, env);
         evaluationTimes.add(System.nanoTime() - evalStart);
         profiler.pop();
+        if (env != null && env.isIncomplete()) {
+            return; // decide once the server has told us enough
+        }
+        seenGeneration = library.generation();
+        context = here;
 
         if (sameTrack(best, current)) {
             if (current == playing) {
@@ -217,7 +234,7 @@ public final class MusicDirector {
             pending = null;
             return;
         }
-        if (current == null || reloaded) {
+        if (current == null || reloaded || moved) {
             switchTo(minecraft, best);
             return;
         }
@@ -253,10 +270,20 @@ public final class MusicDirector {
         }
     }
 
-    /** The highest-priority track whose condition holds, or null. Tracks must be sorted by priority. */
-    public @Nullable TrackDefinition select(List<TrackDefinition> tracks, GameEnvironment env) {
+    private static TrackDefinition.Context contextOf(Minecraft minecraft) {
+        if (minecraft.gui.screen() instanceof WinScreen) {
+            return TrackDefinition.Context.CREDITS;
+        }
+        return minecraft.level != null && minecraft.player != null ? TrackDefinition.Context.WORLD : TrackDefinition.Context.MENU;
+    }
+
+    /**
+     * The highest-priority track for the context whose condition holds, or null. Tracks must be sorted by
+     * priority; {@code env} is only needed in a world.
+     */
+    private @Nullable TrackDefinition select(List<TrackDefinition> tracks, TrackDefinition.Context context, @Nullable GameEnvironment env) {
         for (TrackDefinition track : tracks) {
-            if (test(track, env)) {
+            if (track.context() == context && (env == null || test(track, env))) {
                 return track;
             }
         }

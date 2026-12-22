@@ -1,0 +1,7 @@
+{
+  "context": "credits",
+  "priority": 10000,
+  "music": "blocksong_test:high",
+  "fade_in": 0,
+  "fade_out": 0.5
+}
