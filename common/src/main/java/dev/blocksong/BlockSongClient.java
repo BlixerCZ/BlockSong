@@ -1,5 +1,6 @@
 package dev.blocksong;
 
+import dev.blocksong.config.ConfigManager;
 import dev.blocksong.music.MusicDirector;
 import dev.blocksong.platform.Services;
 import net.minecraft.client.Minecraft;
@@ -14,6 +15,7 @@ public final class BlockSongClient {
 
     public static void init() {
         BlockSong.LOGGER.info("{} starting on {}", BlockSong.MOD_NAME, Services.PLATFORM.getPlatformName());
+        ConfigManager.load();
     }
 
     /** Call at the end of every client tick. */

@@ -34,10 +34,11 @@ public final class MusicEngine {
      * @param outputRunning true while audio is being streamed to OpenAL
      * @param voices        number of streams in the mixer, including ones fading out
      * @param peak          peak level (0..1) of the most recent buffer
+     * @param frozen        true while paused and silent; voices keep their position
      * @param underruns     times the output ran dry and had to restart since output started
      */
-    public record Stats(boolean outputRunning, int voices, float peak, int underruns) {
-        static final Stats STOPPED = new Stats(false, 0, 0f, 0);
+    public record Stats(boolean outputRunning, int voices, float peak, boolean frozen, int underruns) {
+        static final Stats STOPPED = new Stats(false, 0, 0f, false, 0);
     }
 
     /** One stream to play: the encoded Ogg Vorbis file and its gain. */
@@ -130,9 +131,14 @@ public final class MusicEngine {
         commands.add(m -> m.fadeOutAll(m.msToFrames(fadeOutMs)));
     }
 
-    /** Sets the overall music volume, 0..1. */
-    public void setVolume(float volume) {
-        commands.add(m -> m.setVolume(volume));
+    /** Sets the overall music volume, 0..1. Going all the way from 0 to 1 takes {@code rampMs}. */
+    public void setVolume(float volume, int rampMs) {
+        commands.add(m -> m.setVolume(volume, m.msToFrames(rampMs)));
+    }
+
+    /** Fades out and freezes the music, or fades it back in from where it froze. */
+    public void setPaused(boolean paused, int fadeMs) {
+        commands.add(m -> m.setPaused(paused, m.msToFrames(fadeMs)));
     }
 
     public Stats stats() {
@@ -178,7 +184,7 @@ public final class MusicEngine {
             while (running) {
                 applyCommands();
                 output.pump(mixer);
-                stats = new Stats(true, mixer.voiceCount(), mixer.lastPeak(), output.underruns());
+                stats = new Stats(true, mixer.voiceCount(), mixer.lastPeak(), mixer.isFrozen(), output.underruns());
                 try {
                     Thread.sleep(PUMP_INTERVAL_MS);
                 } catch (InterruptedException e) {
@@ -191,7 +197,7 @@ public final class MusicEngine {
             if (output != null) {
                 output.close();
             }
-            stats = new Stats(false, mixer.voiceCount(), 0f, 0);
+            stats = new Stats(false, mixer.voiceCount(), 0f, mixer.isFrozen(), 0);
             running = false;
         }
     }

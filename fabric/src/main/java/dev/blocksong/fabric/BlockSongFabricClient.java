@@ -2,6 +2,7 @@ package dev.blocksong.fabric;
 
 import com.mojang.brigadier.CommandDispatcher;
 import net.fabricmc.api.ClientModInitializer;
+import com.mojang.brigadier.arguments.FloatArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import dev.blocksong.BlockSong;
@@ -45,6 +46,10 @@ public final class BlockSongFabricClient implements ClientModInitializer {
                 .then(literal("status").executes(c -> print(c, s -> BlockSongDebug.status(s.getClient()))))
                 .then(literal("tracks").executes(c -> print(c, s -> BlockSongDebug.tracks(s.getClient()))))
                 .then(literal("vars").executes(c -> print(c, s -> BlockSongDebug.vars(s.getClient()))))
+                .then(literal("unfocused_volume")
+                        .executes(c -> print(c, s -> BlockSongDebug.unfocusedVolume()))
+                        .then(argument("volume", FloatArgumentType.floatArg(0f, 1f))
+                                .executes(c -> print(c, s -> BlockSongDebug.setUnfocusedVolume(FloatArgumentType.getFloat(c, "volume"))))))
                 .then(literal("eval").then(argument("expression", StringArgumentType.greedyString())
                         .executes(c -> print(c, s -> BlockSongDebug.eval(s.getClient(), StringArgumentType.getString(c, "expression")))))));
     }

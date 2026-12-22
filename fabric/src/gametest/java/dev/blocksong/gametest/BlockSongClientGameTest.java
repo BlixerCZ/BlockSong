@@ -1,6 +1,9 @@
 package dev.blocksong.gametest;
 
+import com.mojang.blaze3d.platform.Window;
 import dev.blocksong.audio.MusicEngine;
+import dev.blocksong.config.BlockSongConfig;
+import dev.blocksong.config.ConfigManager;
 import dev.blocksong.debug.BlockSongDebug;
 import dev.blocksong.music.MusicDirector;
 import dev.blocksong.script.TrackDefinition;
@@ -9,15 +12,18 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.sounds.Musics;
 import net.minecraft.sounds.SoundSource;
 
+import java.lang.reflect.Field;
 import java.util.stream.Collectors;
 
 /**
  * Checks the music pipeline in a real client, using the test tracks in
  * {@code src/gametest/resources/assets/blocksong_test/blocksong/tracks}:
  * track loading and error reporting, choosing a track by its condition, switching when the condition
- * changes, volume handling, a sound engine reload, and stopping after leaving the world.
+ * changes, volume handling, a sound engine reload, pausing for a jukebox, the volume in the background, and stopping after leaving the world.
  */
 @SuppressWarnings("UnstableApiUsage")
 public class BlockSongClientGameTest implements FabricClientGameTest {
@@ -81,6 +87,9 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
             log("after sound reload: " + stats);
             check(stats.outputRunning() && stats.peak() > 0.01f, "music must continue after a sound engine reload: " + stats);
 
+            testJukebox(context, singleplayer);
+            testWindowInBackground(context);
+
             context.takeScreenshot("blocksong-in-world");
         }
 
@@ -89,6 +98,91 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
         MusicEngine.Stats stats = director.engine().stats();
         log("after leaving: " + stats);
         check(stats.voices() == 0, "all voices must be freed after the fade-out: " + stats);
+    }
+
+    /** A jukebox pauses the music; taking the disc out brings it back. */
+    private static void testJukebox(ClientGameTestContext context, TestSingleplayerContext singleplayer) {
+        MusicDirector director = MusicDirector.get();
+        context.runOnClient(m -> m.options.getSoundSourceOptionInstance(SoundSource.RECORDS).set(1.0));
+        String atPlayer = "execute as @a at @s run ";
+        singleplayer.getServer().runCommand(atPlayer + "setblock ~2 ~ ~ jukebox");
+        singleplayer.getServer().runCommand(atPlayer + "item replace block ~2 ~ ~ container.0 with music_disc_cat");
+        context.waitTicks(50);
+        MusicEngine.Stats stats = director.engine().stats();
+        log("next to a jukebox: " + stats);
+        check(context.computeOnClient(m -> director.isJukeboxPlaying()), "the playing jukebox must be detected");
+        check(stats.frozen() && stats.peak() == 0f && stats.voices() == 1, "the track must be paused, not stopped: " + stats);
+        check(context.computeOnClient(m -> text(BlockSongDebug.status(m))).contains("a jukebox is playing nearby"), "/blocksong status must explain the silence");
+
+        // With no BlockSong track, vanilla music has to give way instead: a playing song fades out.
+        context.runOnClient(m -> TrackLibrary.get().onResourceManagerReload(ResourceManager.Empty.INSTANCE));
+        context.waitTicks(10);
+        check(!context.computeOnClient(m -> director.isActive()) && director.engine().stats().voices() == 0,
+                "a track that ends while paused must be freed: " + director.engine().stats());
+        context.runOnClient(m -> m.getMusicManager().startPlaying(Musics.GAME));
+        context.waitTicks(5);
+        check(context.computeOnClient(m -> m.getMusicManager().getCurrentMusicTranslationKey()) != null, "vanilla music must have started");
+        context.waitTicks(320);
+        check(context.computeOnClient(m -> m.getMusicManager().getCurrentMusicTranslationKey()) == null, "vanilla music must fade out next to a jukebox");
+        check(context.computeOnClient(m -> director.isJukeboxPlaying()), "the jukebox must still be playing");
+        context.runOnClient(m -> TrackLibrary.get().onResourceManagerReload(m.getResourceManager()));
+        context.waitTicks(20);
+        stats = director.engine().stats();
+        check(stats.frozen() && stats.peak() == 0f && stats.voices() == 1, "a track chosen next to a jukebox must wait for it to end: " + stats);
+
+        // Out of range it doesn't matter; back in range it does.
+        singleplayer.getServer().runCommand("execute as @a at @s run tp @s ~70 ~ ~");
+        context.waitTicks(60);
+        stats = director.engine().stats();
+        check(!stats.frozen() && stats.peak() > 0.01f, "a jukebox out of range must not pause the music: " + stats);
+        singleplayer.getServer().runCommand("execute as @a at @s run tp @s ~-70 ~ ~");
+        context.waitTicks(50);
+        check(director.engine().stats().frozen(), "coming back must pause the music again: " + director.engine().stats());
+
+        singleplayer.getServer().runCommand(atPlayer + "item replace block ~2 ~ ~ container.0 with air");
+        context.waitTicks(60);
+        stats = director.engine().stats();
+        log("jukebox stopped: " + stats);
+        check(!stats.frozen() && stats.peak() > 0.01f && stats.voices() == 1, "the music must resume after the jukebox: " + stats);
+    }
+
+    /** The unfocused_volume setting applies only while the window is in the background. */
+    private static void testWindowInBackground(ClientGameTestContext context) {
+        MusicEngine engine = MusicDirector.get().engine();
+        BlockSongConfig before = context.computeOnClient(m -> ConfigManager.get());
+        boolean pauseOnLostFocus = context.computeOnClient(m -> m.options.pauseOnLostFocus);
+        context.runOnClient(m -> {
+            m.options.pauseOnLostFocus = false;
+            BlockSongDebug.setUnfocusedVolume(0f);
+        });
+        setFocused(context, false);
+        context.waitTicks(30);
+        MusicEngine.Stats stats = engine.stats();
+        log("window in background: " + stats);
+        check(stats.peak() == 0f && !stats.frozen(), "the music must be muted in the background: " + stats);
+        setFocused(context, true);
+        context.waitTicks(30);
+        stats = engine.stats();
+        log("window focused again: " + stats);
+        check(stats.peak() > 0.01f, "the music must come back with the window: " + stats);
+        context.runOnClient(m -> {
+            m.options.pauseOnLostFocus = pauseOnLostFocus;
+            ConfigManager.set(before);
+        });
+    }
+
+    /** Sets the window's focus flag directly: the gametest API ignores the real focus events. */
+    private static void setFocused(ClientGameTestContext context, boolean focused) {
+        context.runOnClient(m -> {
+            try {
+                Field field = Window.class.getDeclaredField("focused");
+                field.setAccessible(true);
+                field.setBoolean(m.getWindow(), focused);
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError(e);
+            }
+            check(m.isWindowActive() == focused, "could not simulate the window focus");
+        });
     }
 
     private static String currentTrack(ClientGameTestContext context) {

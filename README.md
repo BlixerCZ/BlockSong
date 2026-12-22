@@ -9,6 +9,17 @@ a small condition language, see [docs/SCRIPTING.md](docs/SCRIPTING.md)); when no
 music plays. A built-in "BlockSong Examples" resource pack has rules for day, night, caves, the Deep Dark,
 the Warden and bosses, with synthesized test loops.
 
+## Settings
+
+Stored in `config/blocksong.json`, read when the game starts.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `unfocused_volume` | `1.0` | Music volume while the game window is in the background, relative to the normal volume: `0` mutes it, `0.3` lowers it to 30 %, `1` changes nothing. In game: `/blocksong unfocused_volume 0.3` |
+
+While you can hear a jukebox, the music fades out and pauses, and continues from the same place when the
+song ends or you walk away. This also holds back vanilla music.
+
 ## Requirements
 
 - **JDK 25.** Gradle itself must run on Java 25 for Minecraft 26.x. If no JDK 25 is installed, the
@@ -35,9 +46,10 @@ common/        loader-independent code, compiled against plain vanilla Minecraft
   script/      track files: TrackParser, TrackLibrary (resource reload listener)
   script/expr/ condition language: lexer, parser, type-checking compiler (no Minecraft classes)
   music/       MusicDirector (picks what plays), GameEnvironment (game state for conditions),
-               StructureTracker (asks the integrated server which structures the player is in)
+               JukeboxTracker (pauses the music for jukeboxes), StructureTracker (asks the integrated server which structures the player is in)
+  config/      player settings in config/blocksong.json
   debug/       output of the /blocksong command
-  mixin/       mixins into vanilla classes (MusicManager, SoundEngine, BossHealthOverlay)
+  mixin/       mixins into vanilla classes (MusicManager, SoundEngine) and accessors
   platform/    Platform service interface implemented by each loader
   resources/resourcepacks/examples/   built-in example pack (tracks + .ogg loops)
 fabric/        Fabric entrypoint (tick, reload listener, built-in pack, /blocksong), client gametest

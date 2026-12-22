@@ -48,6 +48,11 @@ final class Voice implements AutoCloseable {
         return (stopWhenSilent && gain <= 0f && gainStep == 0f) || (exhausted && trailingFrames <= 0);
     }
 
+    /** True while fading out for good. */
+    boolean isStopping() {
+        return stopWhenSilent;
+    }
+
     /** Adds {@code frames} stereo frames into {@code mix}. */
     void mixInto(float[] mix, int frames) {
         for (int i = 0; i < frames; i++) {

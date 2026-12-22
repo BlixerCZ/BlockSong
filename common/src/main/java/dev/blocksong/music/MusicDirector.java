@@ -2,6 +2,7 @@ package dev.blocksong.music;
 
 import dev.blocksong.BlockSong;
 import dev.blocksong.audio.MusicEngine;
+import dev.blocksong.config.ConfigManager;
 import dev.blocksong.perf.TimingWindow;
 import dev.blocksong.script.TrackDefinition;
 import dev.blocksong.script.TrackLibrary;
@@ -38,17 +39,25 @@ import java.util.concurrent.Executors;
  *
  * <p>Sound files are read and opened on a background thread; the old track keeps playing until the
  * new one is ready, then both crossfade on the same audio frame.
+ *
+ * <p>While the player can hear a jukebox, the music is paused. Tracks are still chosen meanwhile, so
+ * the right one comes back afterwards.
  */
 public final class MusicDirector {
     public static final int EVAL_INTERVAL_TICKS = 5;
     public static final int SWITCH_DELAY_TICKS = 20;
     /** Timing statistics cover the last 10 seconds. */
     private static final int STATS_TICKS = 200;
+    private static final int VOLUME_RAMP_MS = 50;
+    private static final int FOCUS_RAMP_MS = 400;
+    private static final int JUKEBOX_FADE_OUT_MS = 1000;
+    private static final int JUKEBOX_FADE_IN_MS = 2000;
 
     private static final MusicDirector INSTANCE = new MusicDirector();
 
     private final MusicEngine engine = new MusicEngine();
     private final StructureTracker structures = new StructureTracker();
+    private final JukeboxTracker jukeboxes = new JukeboxTracker();
     private final Set<String> reportedRuntimeErrors = new HashSet<>();
     private final ExecutorService loader = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "BlockSong Loader");
@@ -68,6 +77,8 @@ public final class MusicDirector {
     private int seenGeneration = -1;
     private int reportedGeneration = -1;
     private float lastVolume = -1f;
+    private boolean lastFocused = true;
+    private boolean paused;
 
     private final TimingWindow tickTimes = new TimingWindow(STATS_TICKS);
     private final TimingWindow evaluationTimes = new TimingWindow(STATS_TICKS / EVAL_INTERVAL_TICKS);
@@ -114,6 +125,11 @@ public final class MusicDirector {
         return current != null;
     }
 
+    /** True while the player can hear a jukebox, so BlockSong and vanilla music give way to it. */
+    public boolean isJukeboxPlaying() {
+        return jukeboxes.isPlaying();
+    }
+
     public @Nullable TrackDefinition currentTrack() {
         return current;
     }
@@ -147,11 +163,8 @@ public final class MusicDirector {
 
     private void tickInternal(Minecraft minecraft, ProfilerFiller profiler) {
         ticks++;
-        float volume = minecraft.options.getFinalSoundSourceVolume(SoundSource.MUSIC);
-        if (volume != lastVolume) {
-            engine.setVolume(volume);
-            lastVolume = volume;
-        }
+        updateVolume(minecraft);
+        updateJukeboxPause(minecraft);
         profiler.push("structures");
         structures.tick(minecraft);
         profiler.pop();
@@ -198,6 +211,28 @@ public final class MusicDirector {
         }
         if (ticks - pendingSince >= SWITCH_DELAY_TICKS) {
             switchTo(minecraft, best);
+        }
+    }
+
+    /** Follows the volume sliders, and the player's setting for when the game window is in the background. */
+    private void updateVolume(Minecraft minecraft) {
+        boolean focused = minecraft.isWindowActive();
+        float volume = minecraft.options.getFinalSoundSourceVolume(SoundSource.MUSIC);
+        if (!focused) {
+            volume *= ConfigManager.get().unfocusedVolume();
+        }
+        if (volume != lastVolume) {
+            engine.setVolume(volume, focused == lastFocused ? VOLUME_RAMP_MS : FOCUS_RAMP_MS);
+            lastVolume = volume;
+        }
+        lastFocused = focused;
+    }
+
+    private void updateJukeboxPause(Minecraft minecraft) {
+        jukeboxes.tick(minecraft);
+        if (jukeboxes.isPlaying() != paused) {
+            paused = jukeboxes.isPlaying();
+            engine.setPaused(paused, paused ? JUKEBOX_FADE_OUT_MS : JUKEBOX_FADE_IN_MS);
         }
     }
 

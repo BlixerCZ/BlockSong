@@ -1,6 +1,8 @@
 package dev.blocksong.debug;
 
 import dev.blocksong.audio.MusicEngine;
+import dev.blocksong.config.BlockSongConfig;
+import dev.blocksong.config.ConfigManager;
 import dev.blocksong.music.GameEnvironment;
 import dev.blocksong.music.MusicDirector;
 import dev.blocksong.music.StructureTracker;
@@ -43,6 +45,10 @@ public final class BlockSongDebug {
         if (pending != null) {
             lines.add(label("Switching to: ").append(Component.literal(pending.id()).withStyle(ChatFormatting.YELLOW)));
         }
+        if (director.isJukeboxPlaying()) {
+            lines.add(label("Paused: ").append(Component.literal("a jukebox is playing nearby").withStyle(ChatFormatting.YELLOW)));
+        }
+        lines.add(label("Volume in background: ").append(Component.literal(format(ConfigManager.get().unfocusedVolume())).withStyle(ChatFormatting.WHITE)));
         lines.add(label("Engine: ").append(Component.literal(String.format(Locale.ROOT, "%s, %d voice(s), level %.2f, %d underrun(s)",
                 stats.outputRunning() ? "running" : "stopped", stats.voices(), stats.peak(), stats.underruns())).withStyle(ChatFormatting.WHITE)));
         if (director.isLoading()) {
@@ -150,11 +156,29 @@ public final class BlockSongDebug {
         }
     }
 
+    /** {@code /blocksong unfocused_volume <0..1>}: sets and saves the music volume for a background window. */
+    public static List<Component> setUnfocusedVolume(float volume) {
+        boolean saved = ConfigManager.set(new BlockSongConfig(volume));
+        List<Component> lines = new ArrayList<>(unfocusedVolume());
+        if (!saved) {
+            lines.add(error("The setting could not be saved, see the log."));
+        }
+        return lines;
+    }
+
+    /** {@code /blocksong unfocused_volume}: shows the setting. */
+    public static List<Component> unfocusedVolume() {
+        float volume = ConfigManager.get().unfocusedVolume();
+        String meaning = volume <= 0f ? " (muted)" : volume >= 1f ? " (unchanged)" : "";
+        return List.of(label("Music volume while the game window is in the background: ")
+                .append(Component.literal(format(volume) + meaning).withStyle(ChatFormatting.WHITE)));
+    }
+
     /** {@code /blocksong help}: commands, variables and functions. */
     public static List<Component> help() {
         List<Component> lines = new ArrayList<>();
         lines.add(header("help"));
-        lines.add(Component.literal("/blocksong status | tracks | vars | eval <expression>").withStyle(ChatFormatting.WHITE));
+        lines.add(Component.literal("/blocksong status | tracks | vars | eval <expression> | unfocused_volume [0-1]").withStyle(ChatFormatting.WHITE));
         lines.add(label("Tracks: ").append(Component.literal("assets/<namespace>/blocksong/tracks/<name>.json in a resource pack").withStyle(ChatFormatting.GRAY)));
         lines.add(label("Operators: ").append(Component.literal("&& || ! (and or not)  == != < <= > >=  + - * / %  a ? b : c").withStyle(ChatFormatting.GRAY)));
         lines.add(label("Functions:"));

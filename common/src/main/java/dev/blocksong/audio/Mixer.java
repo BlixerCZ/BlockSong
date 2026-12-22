@@ -19,6 +19,12 @@ final class Mixer implements AutoCloseable {
 
     private float volume = 1f;
     private float targetVolume = 1f;
+    private float volumeStep; // per frame
+
+    /** Extra gain on top of the volume that ramps to 0 while pausing and back to 1 on resume. */
+    private float pauseGain = 1f;
+    private boolean paused;
+    private float pauseStep; // per frame
     private float lastPeak;
 
     Mixer(int rate) {
@@ -38,8 +44,15 @@ final class Mixer implements AutoCloseable {
         groups.computeIfAbsent(key, k -> new ArrayList<>()).addAll(voices);
     }
 
-    /** Fades every voice of a group out and removes it once silent. */
+    /** Fades every voice of a group out and removes it once silent; at once when paused, as nothing is heard. */
     void fadeOutGroup(Object key, int frames) {
+        if (isFrozen()) {
+            List<Voice> silent = groups.remove(key);
+            if (silent != null) {
+                silent.forEach(Voice::close);
+            }
+            return;
+        }
         List<Voice> voices = groups.get(key);
         if (voices != null) {
             for (Voice v : voices) {
@@ -49,14 +62,48 @@ final class Mixer implements AutoCloseable {
     }
 
     void fadeOutAll(int frames) {
-        for (Object key : groups.keySet()) {
+        for (Object key : List.copyOf(groups.keySet())) {
             fadeOutGroup(key, frames);
         }
     }
 
-    /** Music volume from the game options, applied with a short ramp to avoid clicks. */
-    void setVolume(float v) {
+    /** Overall music volume. A change over the full 0..1 range takes {@code frames}, smaller ones less. */
+    void setVolume(float v, int frames) {
         targetVolume = Math.max(0f, Math.min(1f, v));
+        volumeStep = 1f / Math.max(1, frames);
+    }
+
+    /**
+     * Fades everything out over {@code frames} and then freezes it, or fades back in from where the
+     * music froze.
+     */
+    void setPaused(boolean paused, int frames) {
+        this.paused = paused;
+        pauseStep = 1f / Math.max(1, frames);
+    }
+
+    /** True once the fade of a pause has finished: voices don't advance and nothing is heard. */
+    boolean isFrozen() {
+        return paused && pauseGain <= 0f;
+    }
+
+    /** Moves {@code value} towards {@code target} by at most {@code step}. */
+    private static float approach(float value, float target, float step) {
+        return value < target ? Math.min(target, value + step) : Math.max(target, value - step);
+    }
+
+    /** Frees voices that were fading out when the music froze, so their tail isn't heard on resume. */
+    private void dropStoppingVoices() {
+        groups.values().removeIf(voices -> {
+            voices.removeIf(v -> {
+                if (v.isStopping()) {
+                    v.close();
+                    return true;
+                }
+                return false;
+            });
+            return voices.isEmpty();
+        });
     }
 
     int voiceCount() {
@@ -80,6 +127,28 @@ final class Mixer implements AutoCloseable {
         }
         Arrays.fill(mix, 0, samples, 0f);
 
+        if (!isFrozen()) {
+            mixVoices(frames);
+        }
+
+        float peak = 0f;
+        for (int i = 0; i < frames; i++) {
+            volume = approach(volume, targetVolume, volumeStep);
+            pauseGain = approach(pauseGain, paused ? 0f : 1f, pauseStep);
+            float gain = volume * pauseGain;
+            float l = mix[2 * i] * gain;
+            float r = mix[2 * i + 1] * gain;
+            peak = Math.max(peak, Math.max(Math.abs(l), Math.abs(r)));
+            out.put(toPcm(l));
+            out.put(toPcm(r));
+        }
+        lastPeak = peak;
+        if (isFrozen()) {
+            dropStoppingVoices();
+        }
+    }
+
+    private void mixVoices(int frames) {
         for (Iterator<List<Voice>> groupIt = groups.values().iterator(); groupIt.hasNext(); ) {
             List<Voice> voices = groupIt.next();
             for (Iterator<Voice> it = voices.iterator(); it.hasNext(); ) {
@@ -94,22 +163,6 @@ final class Mixer implements AutoCloseable {
                 groupIt.remove();
             }
         }
-
-        float volStep = 1f / msToFrames(50);
-        float peak = 0f;
-        for (int i = 0; i < frames; i++) {
-            if (volume != targetVolume) {
-                volume = volume < targetVolume
-                        ? Math.min(targetVolume, volume + volStep)
-                        : Math.max(targetVolume, volume - volStep);
-            }
-            float l = mix[2 * i] * volume;
-            float r = mix[2 * i + 1] * volume;
-            peak = Math.max(peak, Math.max(Math.abs(l), Math.abs(r)));
-            out.put(toPcm(l));
-            out.put(toPcm(r));
-        }
-        lastPeak = peak;
     }
 
     private static short toPcm(float s) {
