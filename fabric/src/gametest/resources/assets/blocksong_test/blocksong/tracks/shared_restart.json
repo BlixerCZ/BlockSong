@@ -1,0 +1,8 @@
+{
+  "priority": 10010,
+  "when": "standing_on('coal_block')",
+  "music": "blocksong:example/day",
+  "restart": true,
+  "fade_in": 0,
+  "fade_out": 0.5
+}

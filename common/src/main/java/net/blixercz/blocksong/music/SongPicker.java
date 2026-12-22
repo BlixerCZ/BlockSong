@@ -10,7 +10,7 @@ final class SongPicker {
     private final int[] order;
     private final RandomGenerator random;
     private int position;
-    private boolean started;
+    private int last = -1;
 
     SongPicker(int songs, RandomGenerator random) {
         if (songs < 1) {
@@ -26,15 +26,25 @@ final class SongPicker {
 
     int next() {
         if (position == order.length) {
-            int last = order[order.length - 1];
             shuffle();
-            if (started && order.length > 1 && order[0] == last) {
+            if (order.length > 1 && order[0] == last) {
                 swap(0, 1 + random.nextInt(order.length - 1));
             }
-            started = true;
             position = 0;
         }
-        return order[position++];
+        last = order[position++];
+        return last;
+    }
+
+    /** Counts a song that is playing without having been picked here, so that it isn't picked next. */
+    void playing(int song) {
+        last = song;
+        for (int i = position; i < order.length; i++) {
+            if (order[i] == song) {
+                swap(position++, i);
+                return;
+            }
+        }
     }
 
     private void shuffle() {

@@ -12,12 +12,13 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 
 /**
  * Plays one track at a time in a channel of the {@link MusicEngine}: loads its songs in the background,
- * crossfades from the previous track, goes on with the next song and keeps the volumes of its layers up to
- * date. Client thread only.
+ * crossfades from the previous track (or lets its song play on if the new track has it too), goes on with the
+ * next song and keeps the volumes of its layers up to date. Client thread only.
  */
 final class TrackPlayer {
     private static final Set<String> REPORTED_ERRORS = new HashSet<>();
@@ -32,10 +33,20 @@ final class TrackPlayer {
     private @Nullable Object playback;
     private float[][] levels = {};
     private SongLoader.@Nullable Load loading;
+    /** The attempt to go on with the song that is playing; nothing else may change {@link #playback} meanwhile. */
+    private @Nullable Continuation continuing;
     /** The song that follows in the current playback, while its files are being loaded. */
     private SongLoader.@Nullable Load loadingNext;
     /** The last song number requested for the current playback, see {@link MusicEngine.Channel#cycleNeedingNext}. */
     private int requestedCycle;
+
+    /**
+     * @param track  the track that shall take over the playback
+     * @param levels its volumes
+     * @param answer index of the song in that track, or -1 if it can't go on
+     */
+    private record Continuation(TrackDefinition track, float[][] levels, CompletableFuture<Integer> answer) {
+    }
 
     TrackPlayer(MusicEngine.Channel channel, SongLoader loader) {
         this.channel = channel;
@@ -47,7 +58,7 @@ final class TrackPlayer {
     }
 
     boolean isLoading() {
-        return loading != null;
+        return loading != null || continuing != null;
     }
 
     /** Volumes the layers of the playing track are at or moving to, by song and layer. */
@@ -55,22 +66,76 @@ final class TrackPlayer {
         return levels;
     }
 
-    /** Replaces the current track. It keeps playing until the new one is loaded, then both crossfade. */
-    void play(Minecraft minecraft, TrackDefinition newTrack) {
+    /**
+     * Replaces the current track. If its song is one of the new track's too, it plays on. Otherwise it keeps
+     * playing until the new one is loaded, then both crossfade.
+     *
+     * @param env the game state for volumes, or null outside of a world
+     */
+    void play(Minecraft minecraft, TrackDefinition newTrack, @Nullable Environment env) {
         cancelLoading();
         track = newTrack;
-        loading = loader.load(minecraft, newTrack);
+        if (continuing == null) { // otherwise tick() goes on from here
+            begin(minecraft, env);
+        }
+    }
+
+    private void begin(Minecraft minecraft, @Nullable Environment env) {
+        if (!tryToContinue(env)) {
+            loading = loader.load(minecraft, track);
+        }
+    }
+
+    /** Asks the audio thread to go on with the current song as part of the new track, if that may have it. */
+    private boolean tryToContinue(@Nullable Environment env) {
+        if (playback == null || playing == null || track.type() != TrackDefinition.Type.MUSIC
+                || (track.restart() && !track.sameTrack(playing))) {
+            return false;
+        }
+        int[] songs = playing.songsIn(track);
+        if (Arrays.stream(songs).allMatch(i -> i < 0)) {
+            return false;
+        }
+        boolean sameSongs = playing.sounds().equals(track.sounds());
+        float[][] newLevels = computeLevels(track, env);
+        continuing = new Continuation(track, newLevels,
+                channel.continueAs(playback, sameSongs ? null : songs, newLevels, millis(track.volumeFade()), !track.isGaplessLoop()));
+        return true;
+    }
+
+    private void finishContinuing(Minecraft minecraft, Supplier<@Nullable Environment> env) {
+        Continuation done = continuing;
+        continuing = null;
+        int song = done.answer().join();
+        if (song >= 0) {
+            loader.continueRotation(playing, done.track(), song);
+            if (!playing.sounds().equals(done.track().sounds()) || playing.isGaplessLoop() || done.track().isGaplessLoop()) {
+                cancelLoadingNext(); // the new track chooses for itself
+                requestedCycle = -1;
+            }
+            BlockSong.LOGGER.debug("{} goes on with the song of {}", done.track().id(), playing.id());
+            playing = done.track();
+            levels = done.levels();
+        }
+        if (!done.track().sameTrack(track)) {
+            begin(minecraft, env.get()); // the choice has changed again meanwhile
+        } else if (song >= 0) {
+            playing = track;
+        } else {
+            loading = loader.load(minecraft, track);
+        }
     }
 
     void stop() {
         cancelLoading();
+        continuing = null;
         track = null;
         stopPlayback();
     }
 
     /** Takes over a new definition of the current track that plays the same audio, e.g. after a reload. */
     void refresh(TrackDefinition sameTrack) {
-        if (loading == null && playing != null) {
+        if (loading == null && continuing == null && playing != null) {
             playing = sameTrack;
         }
         track = sameTrack;
@@ -82,6 +147,12 @@ final class TrackPlayer {
      * @param env the game state for volumes; supplies null outside of a world
      */
     void tick(Minecraft minecraft, Supplier<@Nullable Environment> env) {
+        if (continuing != null) {
+            if (!continuing.answer().isDone()) {
+                return;
+            }
+            finishContinuing(minecraft, env);
+        }
         if (loading != null && loading.isDone()) {
             MusicEngine.Prepared song = loading.take();
             loading = null;
@@ -107,7 +178,7 @@ final class TrackPlayer {
 
     /** Keeps a track with several songs, or with a delay between them, going. */
     private void continuePlayback(Minecraft minecraft) {
-        if (playback == null || playing == null) {
+        if (playback == null || playing == null || continuing != null) {
             return;
         }
         if (loadingNext != null) {
@@ -129,7 +200,7 @@ final class TrackPlayer {
 
     /** Lets the volumes of the layers follow the game. */
     void updateLevels(@Nullable Environment env) {
-        if (playback == null || playing == null || (env == null && playing.hasDynamicVolume())) {
+        if (playback == null || playing == null || continuing != null || (env == null && playing.hasDynamicVolume())) {
             return;
         }
         float[][] now = computeLevels(playing, env);

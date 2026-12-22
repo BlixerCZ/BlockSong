@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import java.io.StringReader;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -161,5 +162,24 @@ class TrackParserTest {
             assertTrue(errorOf("{\"when\": \"true\", \"music\": \"a:b\", \"loop_delay\": " + delay + "}").contains("0 to 3600"), delay);
         }
         assertTrue(errorOf("{\"when\": \"true\", \"music\": \"a:b\", \"loop_delay\": [90, 30]}").contains("shortest delay must come first"));
+    }
+
+    @Test
+    void restart() throws Exception {
+        assertFalse(parse("{\"when\": \"true\", \"music\": \"a:x\"}").restart());
+        assertTrue(parse("{\"when\": \"true\", \"music\": \"a:x\", \"restart\": true}").restart());
+        assertTrue(errorOf("{\"when\": \"true\", \"music\": \"a:x\", \"restart\": 1}").contains("true or false"));
+        assertTrue(errorOf("{\"type\": \"ambient\", \"when\": \"true\", \"music\": \"a:x\", \"restart\": true}").contains("only works for music"));
+    }
+
+    @Test
+    void songsSharedWithAnotherTrack() throws Exception {
+        TrackDefinition day = parse("{\"when\": \"is_day\", \"music\": [\"a:x\", \"a:y\"]}");
+        TrackDefinition night = parse("{\"when\": \"is_night\", \"music\": [{\"sound\": \"a:y\", \"volume\": 0.5}, \"a:z\"]}");
+        assertArrayEquals(new int[]{-1, 0}, day.songsIn(night));
+        assertArrayEquals(new int[]{1, -1}, night.songsIn(day));
+        TrackDefinition layers = parse("{\"when\": \"true\", \"layers\": [\"a:x\", \"a:y\"]}");
+        assertArrayEquals(new int[]{-1, -1}, day.songsIn(layers), "layers are one song and only the same as all of them");
+        assertArrayEquals(new int[]{0}, layers.songsIn(layers));
     }
 }

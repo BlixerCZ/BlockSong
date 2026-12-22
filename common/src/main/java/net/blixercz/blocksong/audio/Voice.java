@@ -9,7 +9,7 @@ final class Voice implements AutoCloseable {
     private static final int BLOCK_FRAMES = 2048;
 
     private final PcmSource source;
-    private final boolean loop;
+    private boolean loop;
     private final double step;
     private final float[] block = new float[BLOCK_FRAMES * 2];
     private int blockFrames;
@@ -54,6 +54,15 @@ final class Voice implements AutoCloseable {
 
     int layer() {
         return layer;
+    }
+
+    /** Changes whether the source starts again at its end, while it is playing. */
+    void setLoop(boolean loop) {
+        this.loop = loop;
+        if (loop) { // it may just have reached the end
+            exhausted = false;
+            trailingFrames = 2;
+        }
     }
 
     /** Moves the layer's volume to {@code target}; the full range 0..1 takes {@code frames}. */

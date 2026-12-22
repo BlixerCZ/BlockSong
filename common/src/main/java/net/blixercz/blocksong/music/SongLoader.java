@@ -77,15 +77,28 @@ final class SongLoader {
 
     /** Starts loading the track's next song. If none of its files can be played, tries the other songs. */
     Load load(Minecraft minecraft, TrackDefinition track) {
+        int first = rotation(track).picker().next();
+        ResourceManager resources = minecraft.getResourceManager();
+        return new Load(track, CompletableFuture.supplyAsync(() -> read(resources, track, first), executor));
+    }
+
+    private Rotation rotation(TrackDefinition track) {
         List<List<String>> sounds = track.sounds();
         Rotation rotation = rotations.get(track.id());
         if (rotation == null || !rotation.sounds().equals(sounds)) {
             rotation = new Rotation(sounds, new SongPicker(sounds.size(), random));
             rotations.put(track.id(), rotation);
         }
-        int first = rotation.picker().next();
-        ResourceManager resources = minecraft.getResourceManager();
-        return new Load(track, CompletableFuture.supplyAsync(() -> read(resources, track, first), executor));
+        return rotation;
+    }
+
+    /** Lets {@code track} go on with its song number {@code song}, which {@code previous} has started. */
+    void continueRotation(TrackDefinition previous, TrackDefinition track, int song) {
+        if (previous.sounds().equals(track.sounds())) {
+            rotations.put(track.id(), rotation(previous)); // the next song may have been picked already
+        } else {
+            rotation(track).picker().playing(song);
+        }
     }
 
     /** A random silence for the track, in seconds. */

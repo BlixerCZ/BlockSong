@@ -1,0 +1,9 @@
+{
+  "priority": 10010,
+  "when": "standing_on('iron_block')",
+  "music": "blocksong:example/day",
+  "volume": 0.5,
+  "volume_fade": 0.5,
+  "fade_in": 0,
+  "fade_out": 0.5
+}

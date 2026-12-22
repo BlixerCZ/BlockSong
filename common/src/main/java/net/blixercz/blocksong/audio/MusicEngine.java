@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
@@ -131,6 +132,23 @@ public final class MusicEngine {
                 }
                 bus.play(key, new Playback(song, levels, mixer.msToFrames(fadeInMs), cycling));
             });
+        }
+
+        /**
+         * Hands a playback over to another track without interrupting the current song, if that track has it
+         * too. Only the audio thread knows for sure which song is playing, so the answer comes a moment later:
+         * the song's index in the other track, or -1 if nothing has changed and the track has to be started
+         * with {@link #play}. Until then, don't change the playback's volumes or next song.
+         *
+         * @param songs   the index in the other track for each song of the current one, or -1; null if both
+         *                have the same songs, which also keeps the song queued next
+         * @param levels  volumes for the songs of the other track, reached as in {@link #setLevels}
+         * @param cycling as in {@link #play}, for the other track; otherwise the song loops from now on
+         */
+        public CompletableFuture<Integer> continueAs(Object key, int @Nullable [] songs, float[][] levels, int rampMs, boolean cycling) {
+            CompletableFuture<Integer> answer = new CompletableFuture<>();
+            commands.add(() -> answer.complete(bus.continueAs(key, songs, levels, mixer.msToFrames(rampMs), cycling)));
+            return answer;
         }
 
         /**

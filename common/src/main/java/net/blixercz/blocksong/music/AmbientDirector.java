@@ -50,7 +50,7 @@ final class AmbientDirector {
             if (track.sameTrack(entry.player.track())) {
                 entry.player.refresh(track);
             } else {
-                entry.player.play(minecraft, track);
+                entry.player.play(minecraft, track, env);
             }
         }
         for (Iterator<Entry> it = entries.values().iterator(); it.hasNext(); ) {

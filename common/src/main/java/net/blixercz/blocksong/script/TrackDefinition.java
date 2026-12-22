@@ -22,9 +22,10 @@ import java.util.Locale;
  * @param volumeFade seconds the volumes of the track and its layers take for a change from 0 to 1
  * @param fadeIn     seconds to fade in when the track starts; later songs of the track start at full volume
  * @param fadeOut    seconds to fade out when another track takes over or the music stops
+ * @param restart    true to start from the beginning even if the song playing before is one of this track's too
  */
 public record TrackDefinition(String id, String source, Type type, Context context, int priority, Expression when, List<Song> songs,
-                              Delay loopDelay, Volume volume, float volumeFade, float fadeIn, float fadeOut) {
+                              Delay loopDelay, Volume volume, float volumeFade, float fadeIn, float fadeOut, boolean restart) {
     /** What a track plays as. */
     public enum Type {
         /** Only the matching track with the highest priority plays. */
@@ -87,6 +88,15 @@ public record TrackDefinition(String id, String source, Type type, Context conte
     /** Sound ids by song and layer. */
     public List<List<String>> sounds() {
         return songs.stream().map(song -> song.layers().stream().map(Layer::sound).toList()).toList();
+    }
+
+    /**
+     * For each song of this track, the index of the same song (the same sounds, volumes aside) in the other
+     * track, or -1 if it has none.
+     */
+    public int[] songsIn(TrackDefinition other) {
+        List<List<String>> theirs = other.sounds();
+        return sounds().stream().mapToInt(theirs::indexOf).toArray();
     }
 
     /** True if a volume follows the game. */

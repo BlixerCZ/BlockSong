@@ -116,6 +116,12 @@ final class Bus implements AutoCloseable {
         }
     }
 
+    /** See {@link Playback#continueAs}. */
+    int continueAs(Object key, int @Nullable [] songs, float[][] levels, int frames, boolean cycling) {
+        Playback playback = playbacks.get(key);
+        return playback != null ? playback.continueAs(songs, levels, frames, cycling) : -1;
+    }
+
     /** Frees playbacks that were fading out when the music froze, so their tail isn't heard on resume. */
     private void dropStopping() {
         playbacks.values().removeIf(p -> {

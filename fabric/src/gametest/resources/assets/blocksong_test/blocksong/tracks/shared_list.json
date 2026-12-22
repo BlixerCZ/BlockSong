@@ -1,0 +1,7 @@
+{
+  "priority": 10010,
+  "when": "standing_on('copper_block')",
+  "music": ["blocksong:example/night", "blocksong:example/day"],
+  "fade_in": 0,
+  "fade_out": 0.5
+}

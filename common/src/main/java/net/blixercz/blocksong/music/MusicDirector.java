@@ -212,7 +212,7 @@ public final class MusicDirector {
         TrackDefinition best = select(library.tracks(), here, env);
         boolean decided = env == null || !env.isIncomplete(); // otherwise wait until the server has told us enough
         if (decided) {
-            chooseMusic(minecraft, best, reloaded || moved);
+            chooseMusic(minecraft, best, reloaded || moved, env);
             music.updateLevels(env);
             List<TrackDefinition> wanted = selectAmbient(library.tracks(), here, env);
             if (env == null || !env.isIncomplete()) {
@@ -226,7 +226,7 @@ public final class MusicDirector {
     }
 
     /** Plays the best matching track, after the switch delay unless {@code immediately}. */
-    private void chooseMusic(Minecraft minecraft, @Nullable TrackDefinition best, boolean immediately) {
+    private void chooseMusic(Minecraft minecraft, @Nullable TrackDefinition best, boolean immediately, @Nullable GameEnvironment env) {
         TrackDefinition current = music.track();
         if (sameTrack(best, current)) {
             if (best != null) {
@@ -235,12 +235,12 @@ public final class MusicDirector {
             pending = null;
             pendingSince = -1;
         } else if (current == null || immediately) {
-            switchTo(minecraft, best);
+            switchTo(minecraft, best, env);
         } else if (!sameTrack(best, pending) || pendingSince < 0) { // null may also be a pending choice
             pending = best;
             pendingSince = ticks;
         } else if (ticks - pendingSince >= SWITCH_DELAY_TICKS) {
-            switchTo(minecraft, best);
+            switchTo(minecraft, best, env);
         }
     }
 
@@ -323,7 +323,7 @@ public final class MusicDirector {
         return a == null ? b == null : a.sameTrack(b);
     }
 
-    private void switchTo(Minecraft minecraft, @Nullable TrackDefinition track) {
+    private void switchTo(Minecraft minecraft, @Nullable TrackDefinition track, @Nullable GameEnvironment env) {
         pending = null;
         pendingSince = -1;
         if (track == null) {
@@ -335,7 +335,7 @@ public final class MusicDirector {
             // Take over from vanilla: stop whatever MusicManager is playing (e.g. menu music).
             minecraft.getMusicManager().stopPlaying();
         }
-        music.play(minecraft, track);
+        music.play(minecraft, track, env);
         BlockSong.LOGGER.info("Now playing {} (priority {}, from {})", track.id(), track.priority(), track.source());
     }
 

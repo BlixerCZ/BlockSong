@@ -46,4 +46,26 @@ class SongPickerTest {
             assertEquals(0, picker.next());
         }
     }
+
+    @Test
+    void songStartedElsewhereIsNotPickedNext() {
+        for (int seed = 0; seed < 50; seed++) {
+            for (int before = 0; before <= 4; before++) {
+                SongPicker picker = new SongPicker(3, new Random(seed));
+                for (int i = 0; i < before; i++) {
+                    picker.next();
+                }
+                picker.playing(1);
+                int last = 1;
+                Set<Integer> played = new HashSet<>();
+                for (int i = 0; i < 9; i++) {
+                    int song = picker.next();
+                    assertNotEquals(last, song);
+                    last = song;
+                    played.add(song);
+                }
+                assertEquals(3, played.size());
+            }
+        }
+    }
 }

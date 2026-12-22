@@ -249,4 +249,120 @@ class MixerTest {
         assertTrue(count(out, 0.25f) >= out.size() - EDGE, "the loop must be gapless");
         assertEquals(Map.of(), music.needingNext(1_000_000));
     }
+
+    /** A song whose level rises from 0 to 1, so the output shows the position in it. */
+    private static Playback.Song ramp(int length, boolean loop) {
+        PcmSource source = new PcmSource() {
+            private int position;
+
+            @Override
+            public int sampleRate() {
+                return RATE;
+            }
+
+            @Override
+            public long lengthFrames() {
+                return length;
+            }
+
+            @Override
+            public int read(float[] out, int frames) {
+                int n = Math.min(frames, length - position);
+                for (int i = 0; i < n; i++, position++) {
+                    out[2 * i] = out[2 * i + 1] = (float) position / length;
+                }
+                return n;
+            }
+
+            @Override
+            public void rewind() {
+                position = 0;
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        return new Playback.Song(0, List.of(new Voice(source, loop, RATE, 0)), "ramp");
+    }
+
+    @Test
+    void songPlaysOnWhenAnotherTrackHasItToo() {
+        music.play("a", new Playback(ramp(5000, false), new float[][]{{1f}, {1f}}, 0, true));
+        music.queueNext("a", song(0.9f, 5000), 0);
+        List<Float> out = render(1000);
+        // The song is number 2 of the other track, where it is half as loud.
+        assertEquals(2, music.continueAs("a", new int[]{2, -1}, new float[][]{{1f}, {1f}, {0.5f}}, 200, true));
+        assertTrue(tones.get(0).closed, "the next song of the old track must be dropped");
+        out.addAll(render(1000));
+        for (int i = 1; i < out.size(); i++) {
+            assertTrue(Math.abs(out.get(i) - out.get(i - 1)) < 0.005f, "no jump at " + i);
+        }
+        assertEquals(0.5f * out.size() / 5000, last(out), 0.005f);
+        assertEquals(1, music.voiceCount());
+        render(2900);
+        assertEquals(Map.of("a", 0), music.needingNext(200)); // the other track now chooses what follows
+    }
+
+    @Test
+    void sameSongsKeepTheQueueAndTheGap() {
+        music.play("a", new Playback(song(0.25f, 300), FULL, 0, true));
+        music.queueNext("a", song(0.5f, 5000), 500);
+        List<Float> out = render(200);
+        assertEquals(0, music.continueAs("a", null, FULL, 1, true));
+        out.addAll(render(300));
+        assertEquals("", music.active().songName());
+        assertEquals(0, music.continueAs("a", null, FULL, 1, true), "also during the silence");
+        out.addAll(render(1000));
+        assertNear(800, out.indexOf(pcm(0.5f)));
+    }
+
+    @Test
+    void loopAndListTurnIntoEachOther() {
+        music.play("a", new Playback(ramp(1000, true), FULL, 0, false));
+        render(1500);
+        assertEquals(1, music.continueAs("a", new int[]{1}, new float[][]{{1f}, {1f}}, 1, true));
+        assertEquals(Map.of("a", 0), music.needingNext(600));
+        assertEquals(0, music.continueAs("a", new int[]{-1, 0}, FULL, 1, false));
+        assertEquals(Map.of(), music.needingNext(1_000_000));
+        List<Float> out = render(3000);
+        assertTrue(count(out, 0f) < 60 && last(out) > 0f, "must loop from now on"); // only the quiet start of the ramp
+        assertEquals(0, music.continueAs("a", null, FULL, 1, true));
+        render(1200);
+        assertEquals("", music.active().songName(), "must end after the current round");
+    }
+
+    @Test
+    void loopStartedInTheLastMomentStillLoops() {
+        for (int frames = 1; frames < 8 * BUFFER; frames++) {
+            Voice voice = new Voice(new Tone(0.5f, 200), false, RATE, 0);
+            Playback playback = new Playback(new Playback.Song(0, List.of(voice), "x"), FULL, 0, true);
+            playback.mixInto(new float[2 * frames], frames);
+            boolean playing = !playback.songName().isEmpty();
+            assertEquals(playing ? 0 : -1, playback.continueAs(null, FULL, 1, false), "after " + frames);
+            if (playing) {
+                float[] rest = new float[2 * 1000];
+                playback.mixInto(rest, 1000);
+                assertEquals(0.5f, rest[2 * 999], 0.001f, "after " + frames);
+            }
+            playback.close();
+        }
+    }
+
+    @Test
+    void continuingIsRefusedWithoutChangingAnything() {
+        assertEquals(-1, music.continueAs("nothing", null, FULL, 1, true));
+        music.play("a", new Playback(song(0.25f, 300), FULL, 0, true));
+        music.queueNext("a", song(0.5f, 5000), 500);
+        List<Float> out = render(100);
+        assertEquals(-1, music.continueAs("a", new int[]{-1}, new float[][]{{0f}}, 1, true), "a song the other track doesn't have");
+        out.addAll(render(300));
+        assertEquals(-1, music.continueAs("a", new int[]{0}, new float[][]{{0f}}, 1, true), "no song is playing");
+        assertEquals(-1, music.continueAs("a", null, new float[][]{{0f}}, 1, false), "nothing to loop");
+        out.addAll(render(1000));
+        assertNear(300, count(out, 0.25f));
+        assertNear(800, out.indexOf(pcm(0.5f)));
+        music.stop("a", 1000);
+        assertEquals(-1, music.continueAs("a", null, FULL, 1, true), "already fading out");
+    }
 }

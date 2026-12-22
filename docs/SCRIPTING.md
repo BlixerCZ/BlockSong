@@ -53,6 +53,7 @@ my_music_pack/
 | `volume` | no | `0`–`1`, default `1`. May be an [expression](#layers) that follows the game. |
 | `volume_fade` | no | Seconds a volume expression takes to go from 0 to 1 or back, default `2`. Smaller changes are quicker. |
 | `fade_in` / `fade_out` | no | Seconds, default `2`. `fade_out` is used when this track stops or is replaced. |
+| `restart` | no | `true` starts the music from the beginning even if the same song is already playing, see [Switching](#switching). Only for music. |
 | `enabled` | no | `false` hides the track (useful to override a track from another pack). |
 
 ### Several songs and pauses
@@ -115,7 +116,7 @@ my_music_pack/
   holds play at once, up to 8; if there are more, the ones with the highest `priority`.
 - They start right away and end after their condition has not held for 1 second.
 - Their volume follows the Ambient/Environment slider. They go on next to a jukebox and pause with the game.
-- All other fields work as for music, including `layers`, `context` and volume expressions.
+- All other fields except `restart` work as for music, including `layers`, `context` and volume expressions.
 - Unlike music, where the search ends with the first match, the conditions of all ambient tracks are tested
   every time. Start them with something cheap like `in_dimension(...)`.
 
@@ -140,6 +141,17 @@ my_music_pack/
 
 To avoid flickering at biome borders, a new winner must hold for **1 second** before the music changes.
 Entering or leaving a world and the credits changes it at once.
+
+If the song that is playing is also in the new track, it **plays on** instead of starting again:
+
+- With `["a:x", "a:y"]` by day and `["a:y", "a:z"]` by night, `a:y` plays on at nightfall. When it ends, the
+  night track goes on with its own songs.
+- The volume glides to the new track's within its `volume_fade`. Its `fade_in` and the old track's `fade_out`
+  are not used.
+- [Layers](#layers) count as one song: they play on only if the new track has exactly the same sounds in the
+  same order.
+- This also works between the menu, the world and the credits.
+- `"restart": true` in the new track turns this off, so it always starts with a crossfade.
 
 ## Conditions
 

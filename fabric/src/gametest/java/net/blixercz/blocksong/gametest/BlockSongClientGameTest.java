@@ -36,7 +36,7 @@ import java.util.stream.Collectors;
  * {@code src/gametest/resources/assets/blocksong_test/blocksong/tracks}:
  * track loading and error reporting, choosing a track by its condition, switching when the condition
  * changes, menu and credits music, advancements, volume handling, a sound engine reload, pausing for a jukebox, the volume in the background,
- * weather, entities and boss bars,
+ * weather, entities and boss bars, going on with a song that several tracks have,
  * block conditions, layers and ambient tracks, several songs with a delay between them, and stopping after leaving the world.
  *
  * <p>The other loader projects run this file too, with their own {@link TestVersion} and a stand-in for
@@ -112,6 +112,7 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
             testLayersAndAmbient(context, singleplayer);
             testBlocks(context, singleplayer);
             testSongsWithDelay(context, singleplayer);
+            testSharedSongs(context, singleplayer);
 
             context.takeScreenshot("blocksong-in-world");
         }
@@ -422,6 +423,61 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
         MusicEngine.Stats stats = music.stats();
         check(stats.underruns() == 0, "changing songs must not interrupt the output: " + stats);
         check(stats.voices() <= 2, "finished songs must be freed: " + stats);
+    }
+
+    /** A song plays on if the next track has it too, unless that track sets "restart". */
+    private static void testSharedSongs(ClientGameTestContext context, TestSingleplayerContext singleplayer) {
+        MusicDirector director = MusicDirector.get();
+        MusicEngine.Channel music = director.engine().music();
+        singleplayer.getServer().runCommand("time set noon");
+        context.waitTicks(MusicDirector.SWITCH_DELAY_TICKS + 2 * MusicDirector.EVAL_INTERVAL_TICKS + 20);
+        check(currentTrack(context).equals("blocksong_test:always"), "the 'always' track must play at noon, got " + currentTrack(context));
+        MusicDirector.LoadInfo load = lastLoad(context);
+
+        // The same loop, only quieter.
+        standOn(context, singleplayer, "iron_block", "blocksong_test:shared_loop");
+        check(lastLoad(context) == load && music.stats().voices() == 1, "the same song must play on: " + music.stats());
+        check(context.computeOnClient(m -> director.currentLevels())[0][0] == 0.5f, "the volume must be the new track's");
+
+        // One of several songs: plays to its end, then the new track goes on with another one.
+        standOn(context, singleplayer, "copper_block", "blocksong_test:shared_list");
+        check(music.stats().song().equals("blocksong:example/day"), "the song must play on: " + music.stats());
+        List<String> heard = new ArrayList<>();
+        for (int tick = 0; tick < 300 && !heard.contains("blocksong:example/night"); tick++) {
+            String song = music.stats().song();
+            if (heard.isEmpty() || !heard.getLast().equals(song)) {
+                heard.add(song);
+            }
+            context.waitTick();
+        }
+        log("shared song and the one after it: " + heard);
+        check(heard.equals(List.of("blocksong:example/day", "blocksong:example/night")), "the new track's other song must follow without a gap: " + heard);
+        load = lastLoad(context);
+        check(load.trackId().equals("blocksong_test:shared_list"), "the new track must have chosen the next song: " + load);
+
+        // Back to a loop that doesn't have this song: a normal crossfade.
+        standOn(context, singleplayer, "iron_block", "blocksong_test:shared_loop");
+        check(lastLoad(context) != load && music.stats().song().equals("blocksong:example/day"), "another song must replace this one: " + music.stats());
+        load = lastLoad(context);
+
+        // The same loop again, but this track wants it from the beginning.
+        standOn(context, singleplayer, "coal_block", "blocksong_test:shared_restart");
+        check(lastLoad(context) != load && lastLoad(context).trackId().equals("blocksong_test:shared_restart"), "\"restart\" must start a song from the beginning");
+        MusicEngine.Stats stats = music.stats();
+        log("after sharing songs: " + stats);
+        check(stats.voices() == 1 && stats.underruns() == 0 && stats.peak() > 0.01f, "exactly one song must be left: " + stats);
+        singleplayer.getServer().runCommand("execute as @a at @s run setblock ~ ~-1 ~ grass_block");
+    }
+
+    private static void standOn(ClientGameTestContext context, TestSingleplayerContext singleplayer, String block, String track) {
+        singleplayer.getServer().runCommand("execute as @a at @s run setblock ~ ~-1 ~ " + block);
+        context.waitTicks(MusicDirector.SWITCH_DELAY_TICKS + 2 * MusicDirector.EVAL_INTERVAL_TICKS + 20);
+        check(currentTrack(context).equals(track), "the track for " + block + " must play, got " + currentTrack(context));
+        check(!context.computeOnClient(m -> MusicDirector.get().isLoading()), "the switch must be done");
+    }
+
+    private static MusicDirector.LoadInfo lastLoad(ClientGameTestContext context) {
+        return context.computeOnClient(m -> MusicDirector.get().performance().lastLoad());
     }
 
     /** The unfocused_volume setting applies only while the window is in the background. */

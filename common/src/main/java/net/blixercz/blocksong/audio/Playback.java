@@ -19,10 +19,11 @@ final class Playback implements AutoCloseable {
         }
     }
 
-    private final boolean cycling;
+    private boolean cycling;
     private final List<Voice> voices = new ArrayList<>();
     private float[][] levels;
     private int songIndex;
+    private int songVoices; // streams the current song started with
     private String songName = "";
     private boolean stopping;
     private int cycle;
@@ -39,6 +40,7 @@ final class Playback implements AutoCloseable {
 
     private void start(Song song, int fadeInFrames) {
         songIndex = song.index();
+        songVoices = song.voices().size();
         for (Voice voice : song.voices()) {
             voice.startAtLevel(levels[songIndex][voice.layer()]);
             voice.fadeTo(1f, fadeInFrames, false);
@@ -57,6 +59,33 @@ final class Playback implements AutoCloseable {
         for (Voice v : voices) {
             v.setLevel(levels[songIndex][v.layer()], frames);
         }
+    }
+
+    /**
+     * Turns this into the playback of another track that has the current song too, which simply plays on. In
+     * the silence between two songs that only works if both tracks have the same songs.
+     *
+     * @param songs   the index in the other track for each song of this one, or -1; null if they have the same songs
+     * @param levels  volumes of the other track, reached as in {@link #setLevels}
+     * @param cycling false if the current song is the only one from now on and loops
+     * @return the index of the current song in the other track, or -1 if it isn't there; then nothing changes
+     */
+    int continueAs(int @Nullable [] songs, float[][] levels, int frames, boolean cycling) {
+        int index = songs == null ? songIndex : songs[songIndex];
+        boolean possible = voices.isEmpty()
+                ? songs == null && cycling
+                : cycling || voices.size() == songVoices; // a layer that has already ended can't join a loop
+        if (stopping || index < 0 || !possible) {
+            return -1;
+        }
+        if (songs != null || !cycling) {
+            dropNext(); // chosen by the old track
+        }
+        songIndex = index;
+        this.cycling = cycling;
+        voices.forEach(v -> v.setLoop(!cycling));
+        setLevels(levels, frames);
+        return index;
     }
 
     /** Sets the song to play after the current one, {@code gapFrames} after it ends (at once if that has passed). */

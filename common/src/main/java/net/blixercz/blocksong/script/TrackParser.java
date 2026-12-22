@@ -30,6 +30,7 @@ import java.util.Set;
  *   "loop_delay": [30, 90],                              // optional; seconds between songs, or a single number
  *   "volume": 1.0, "fade_in": 2, "fade_out": 2,          // optional; volumes may be expressions: "is_night ? 1 : 0.2"
  *   "volume_fade": 2,                                    // optional; how slowly such volumes change
+ *   "restart": true,                                     // optional; don't go on with a song that is already playing
  *   "enabled": true                                      // false hides a track from a lower resource pack
  * }
  * }</pre>
@@ -38,7 +39,7 @@ public final class TrackParser {
     public static final float DEFAULT_FADE_SECONDS = 2f;
     private static final float MAX_FADE_SECONDS = 60f;
     private static final float MAX_DELAY_SECONDS = 3600f;
-    private static final Set<String> FIELDS = Set.of("type", "context", "priority", "when", "music", "layers", "loop_delay", "volume", "volume_fade", "fade_in", "fade_out", "enabled");
+    private static final Set<String> FIELDS = Set.of("type", "context", "priority", "when", "music", "layers", "loop_delay", "volume", "volume_fade", "fade_in", "fade_out", "restart", "enabled");
     private static final Set<String> LAYER_FIELDS = Set.of("sound", "volume");
 
     private TrackParser() {
@@ -73,7 +74,11 @@ public final class TrackParser {
         float volumeFade = obj.has("volume_fade") ? range(obj, "volume_fade", 0, MAX_FADE_SECONDS) : DEFAULT_FADE_SECONDS;
         float fadeIn = obj.has("fade_in") ? range(obj, "fade_in", 0, MAX_FADE_SECONDS) : DEFAULT_FADE_SECONDS;
         float fadeOut = obj.has("fade_out") ? range(obj, "fade_out", 0, MAX_FADE_SECONDS) : DEFAULT_FADE_SECONDS;
-        return new TrackDefinition(id, source, type, context, priority, when, songs, loopDelay, volume, volumeFade, fadeIn, fadeOut);
+        boolean restart = obj.has("restart") && bool(obj, "restart");
+        if (restart && type != TrackDefinition.Type.MUSIC) {
+            throw new TrackParseException("\"restart\" only works for music: ambient tracks always start from the beginning");
+        }
+        return new TrackDefinition(id, source, type, context, priority, when, songs, loopDelay, volume, volumeFade, fadeIn, fadeOut, restart);
     }
 
     private static TrackDefinition.Type type(JsonObject obj) throws TrackParseException {
