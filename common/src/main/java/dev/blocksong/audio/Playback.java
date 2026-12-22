@@ -12,8 +12,8 @@ import java.util.List;
  * Owned by the audio thread.
  */
 final class Playback implements AutoCloseable {
-    /** Voices that start together, their gains, and a name for display. */
-    record Song(List<Voice> voices, float[] gains, String name) {
+    /** Voices that start together, the song's index within its track, and a name for display. */
+    record Song(int index, List<Voice> voices, String name) {
         void close() {
             voices.forEach(Voice::close);
         }
@@ -21,6 +21,8 @@ final class Playback implements AutoCloseable {
 
     private final boolean cycling;
     private final List<Voice> voices = new ArrayList<>();
+    private float[][] levels;
+    private int songIndex;
     private String songName = "";
     private boolean stopping;
     private int cycle;
@@ -28,19 +30,33 @@ final class Playback implements AutoCloseable {
     private @Nullable Song next;
     private long nextGap;
 
-    Playback(Song first, int fadeInFrames, boolean cycling) {
+    /** @param levels volumes by song and layer, see {@link #setLevels} */
+    Playback(Song first, float[][] levels, int fadeInFrames, boolean cycling) {
+        this.levels = levels;
         this.cycling = cycling;
         start(first, fadeInFrames);
     }
 
     private void start(Song song, int fadeInFrames) {
-        for (int i = 0; i < song.voices().size(); i++) {
-            Voice voice = song.voices().get(i);
-            voice.fadeTo(song.gains()[i], fadeInFrames, false);
+        songIndex = song.index();
+        for (Voice voice : song.voices()) {
+            voice.startAtLevel(levels[songIndex][voice.layer()]);
+            voice.fadeTo(1f, fadeInFrames, false);
             voices.add(voice);
         }
         songName = song.name();
         silentFrames = 0;
+    }
+
+    /**
+     * Changes the volumes of the layers, {@code levels[song][layer]}, while they keep playing in sync. The
+     * full range 0..1 takes {@code frames}.
+     */
+    void setLevels(float[][] levels, int frames) {
+        this.levels = levels;
+        for (Voice v : voices) {
+            v.setLevel(levels[songIndex][v.layer()], frames);
+        }
     }
 
     /** Sets the song to play after the current one, {@code gapFrames} after it ends (at once if that has passed). */

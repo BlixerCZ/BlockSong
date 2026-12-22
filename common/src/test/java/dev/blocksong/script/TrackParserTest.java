@@ -1,5 +1,7 @@
 package dev.blocksong.script;
 
+import dev.blocksong.script.expr.FakeEnv;
+import dev.blocksong.script.expr.Variable;
 import org.junit.jupiter.api.Test;
 
 import java.io.StringReader;
@@ -25,13 +27,14 @@ class TrackParserTest {
         TrackDefinition t = parse("{\"when\": \"is_night\", \"music\": \"blocksong:example/night\"}");
         assertEquals("test:track", t.id());
         assertEquals(0, t.priority());
-        TrackDefinition.Layer sound = new TrackDefinition.Layer("blocksong:example/night", 1f);
+        TrackDefinition.Layer sound = new TrackDefinition.Layer("blocksong:example/night", Volume.FULL);
         assertEquals(List.of(new TrackDefinition.Song(List.of(sound))), t.songs());
         assertEquals("sounds/example/night.ogg", sound.filePath());
         assertEquals(TrackDefinition.Delay.NONE, t.loopDelay());
         assertTrue(t.isGaplessLoop());
         assertEquals(TrackParser.DEFAULT_FADE_SECONDS, t.fadeIn());
-        assertEquals(1f, t.volume());
+        assertEquals(Volume.FULL, t.volume());
+        assertEquals(TrackDefinition.Type.MUSIC, t.type());
     }
 
     @Test
@@ -45,9 +48,9 @@ class TrackParserTest {
                 }""");
         assertEquals(50, t.priority());
         assertEquals("(in_dimension('overworld')) && (y < 0)", t.when().source());
-        assertEquals(List.of(new TrackDefinition.Song(List.of(new TrackDefinition.Layer("minecraft:music/game/calm1", 1f),
-                new TrackDefinition.Layer("blocksong:pulse", 0.5f)))), t.songs());
-        assertEquals(0.8f, t.volume());
+        assertEquals(List.of(new TrackDefinition.Song(List.of(new TrackDefinition.Layer("minecraft:music/game/calm1", Volume.FULL),
+                new TrackDefinition.Layer("blocksong:pulse", Volume.of(0.5f))))), t.songs());
+        assertEquals(Volume.of(0.8f), t.volume());
         assertEquals(0.5f, t.fadeIn());
         assertEquals(4f, t.fadeOut());
     }
@@ -60,8 +63,8 @@ class TrackParserTest {
                   "music": ["a:x", {"sound": "a:y", "volume": 0.5}],
                   "loop_delay": [30, 90]
                 }""");
-        assertEquals(List.of(new TrackDefinition.Song(List.of(new TrackDefinition.Layer("a:x", 1f))),
-                new TrackDefinition.Song(List.of(new TrackDefinition.Layer("a:y", 0.5f)))), t.songs());
+        assertEquals(List.of(new TrackDefinition.Song(List.of(new TrackDefinition.Layer("a:x", Volume.FULL))),
+                new TrackDefinition.Song(List.of(new TrackDefinition.Layer("a:y", Volume.of(0.5f))))), t.songs());
         assertEquals(new TrackDefinition.Delay(30, 90), t.loopDelay());
         assertFalse(t.isGaplessLoop());
 
@@ -83,6 +86,52 @@ class TrackParserTest {
         assertTrue(errorOf("{\"context\": 1, \"music\": \"a:x\"}").contains("must be one of"));
         assertTrue(errorOf("{\"context\": \"menu\", \"when\": \"is_day\", \"music\": \"a:x\"}").contains("can't be used with"));
         assertTrue(errorOf("{\"context\": \"world\", \"music\": \"a:x\"}").contains("Missing \"when\""));
+    }
+
+    @Test
+    void ambientType() throws Exception {
+        assertEquals(TrackDefinition.Type.AMBIENT, parse("{\"type\": \"ambient\", \"when\": \"true\", \"music\": \"a:x\"}").type());
+        assertTrue(errorOf("{\"type\": \"sfx\", \"when\": \"true\", \"music\": \"a:x\"}").contains("\"music\", \"ambient\""));
+    }
+
+    @Test
+    void volumesMayBeExpressions() throws Exception {
+        TrackDefinition t = parse("""
+                {
+                  "when": "true",
+                  "layers": ["a:x", {"sound": "a:y", "volume": "is_night"}, {"sound": "a:z", "volume": "y / 100"}],
+                  "volume": 0.5, "volume_fade": 4
+                }""");
+        assertTrue(t.hasDynamicVolume());
+        assertEquals(4f, t.volumeFade());
+        List<TrackDefinition.Layer> layers = t.songs().get(0).layers();
+        FakeEnv env = new FakeEnv().set(Variable.Y, 50);
+        assertEquals(1f, layers.get(0).volume().get(env));
+        assertEquals(0f, layers.get(1).volume().get(env));
+        assertEquals(0.5f, layers.get(2).volume().get(env));
+        env.set(Variable.IS_NIGHT, true).set(Variable.Y, 300);
+        assertEquals(1f, layers.get(1).volume().get(env));
+        assertEquals(1f, layers.get(2).volume().get(env), "limited to 1");
+        env.set(Variable.Y, -5);
+        assertEquals(0f, layers.get(2).volume().get(env), "limited to 0");
+        env.set(Variable.Y, Double.NaN);
+        assertEquals(0f, layers.get(2).volume().get(env));
+
+        assertTrue(errorOf("{\"when\": \"true\", \"music\": \"a:x\", \"volume\": \"is_dya\"}").contains("Error in \"volume\""));
+        assertTrue(errorOf("{\"when\": \"true\", \"music\": \"a:x\", \"volume\": \"biome\"}").contains("must be a number or a condition"));
+        assertTrue(errorOf("{\"when\": \"true\", \"layers\": [{\"sound\": \"a:x\", \"volume\": true}]}").contains("layers[0].volume"));
+        assertTrue(errorOf("{\"context\": \"menu\", \"music\": \"a:x\", \"volume\": \"is_day\"}").contains("can't be an expression"));
+        assertEquals(Volume.of(0.3f), parse("{\"context\": \"menu\", \"music\": \"a:x\", \"volume\": 0.3}").volume());
+    }
+
+    @Test
+    void reloadingWithOtherVolumesKeepsTheAudio() throws Exception {
+        String json = "{\"when\": \"true\", \"music\": \"a:x\", \"volume\": \"%s\"}";
+        TrackDefinition a = parse(json.formatted("is_day"));
+        assertTrue(a.sameTrack(parse(json.formatted("is_night ? 1 : 0.5"))));
+        assertFalse(a.sameTrack(parse("{\"when\": \"true\", \"music\": \"a:y\"}")));
+        assertFalse(a.sameTrack(parse("{\"type\": \"ambient\", \"when\": \"true\", \"music\": \"a:x\"}")));
+        assertFalse(a.sameTrack(null));
     }
 
     @Test

@@ -1,195 +1,81 @@
 package dev.blocksong.audio;
 
-import org.jspecify.annotations.Nullable;
-
 import java.nio.ShortBuffer;
 import java.util.Arrays;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
 
-/**
- * Sums all playbacks into one stereo stream. Owned by the audio thread; other threads talk to it
- * through {@link MusicEngine}'s command queue.
- */
+/** Sums the buses into one stream of 16-bit stereo PCM. Owned by the audio thread. */
 final class Mixer implements AutoCloseable {
+    /** Frames over which the limiter lowers the volume. */
+    private static final int LIMITER_ATTACK = 64;
+    /** How much of the lowered volume the limiter gives back per second. */
+    private static final float LIMITER_RELEASE = 0.5f;
+
+    final Bus music = new Bus();
+    final Bus ambient = new Bus();
+
     private final int rate;
-    private final Map<Object, Playback> playbacks = new HashMap<>();
     private float[] mix = new float[0];
-
-    private float volume = 1f;
-    private float targetVolume = 1f;
-    private float volumeStep; // per frame
-
-    /** Extra gain on top of the volume that ramps to 0 while pausing and back to 1 on resume. */
-    private float pauseGain = 1f;
-    private boolean paused;
-    private float pauseStep; // per frame
-    private float lastPeak;
+    private float limiter = 1f;
+    private double load;
 
     Mixer(int rate) {
         this.rate = rate;
-    }
-
-    int rate() {
-        return rate;
     }
 
     int msToFrames(int ms) {
         return (int) ((long) ms * rate / 1000);
     }
 
-    void play(Object key, Playback playback) {
-        playbacks.put(key, playback);
-    }
-
-    /** Queues the song that follows the current one of a cycling playback; closes it if that has stopped. */
-    void queueNext(Object key, Playback.Song song, long gapFrames) {
-        Playback playback = playbacks.get(key);
-        if (playback != null) {
-            playback.queueNext(song, gapFrames);
-        } else {
-            song.close();
-        }
-    }
-
-    /** Fades a playback out and removes it once silent; at once when paused, as nothing is heard. */
-    void stop(Object key, int fadeOutFrames) {
-        Playback playback = playbacks.get(key);
-        if (playback == null) {
-            return;
-        }
-        if (isFrozen()) {
-            playbacks.remove(key);
-            playback.close();
-        } else {
-            playback.stop(fadeOutFrames);
-        }
-    }
-
-    void stopAll(int fadeOutFrames) {
-        for (Object key : List.copyOf(playbacks.keySet())) {
-            stop(key, fadeOutFrames);
-        }
-    }
-
-    /** Cycling playbacks that need their next song within {@code frames}, with their cycle number. */
-    Map<Object, Integer> needingNext(long frames) {
-        Map<Object, Integer> result = Map.of();
-        for (Map.Entry<Object, Playback> e : playbacks.entrySet()) {
-            if (e.getValue().needsNext(frames)) {
-                if (result.isEmpty()) {
-                    result = new HashMap<>();
-                }
-                result.put(e.getKey(), e.getValue().cycle());
-            }
-        }
-        return result;
-    }
-
-    /** The playback that is not fading out, if any. */
-    @Nullable Playback active() {
-        for (Playback p : playbacks.values()) {
-            if (!p.isStopping()) {
-                return p;
-            }
-        }
-        return null;
-    }
-
-    /** Overall music volume. A change over the full 0..1 range takes {@code frames}, smaller ones less. */
-    void setVolume(float v, int frames) {
-        targetVolume = Math.max(0f, Math.min(1f, v));
-        volumeStep = 1f / Math.max(1, frames);
-    }
-
-    /**
-     * Fades everything out over {@code frames} and then freezes it, or fades back in from where the
-     * music froze.
-     */
-    void setPaused(boolean paused, int frames) {
-        this.paused = paused;
-        pauseStep = 1f / Math.max(1, frames);
-    }
-
-    /** True once the fade of a pause has finished: voices don't advance and nothing is heard. */
-    boolean isFrozen() {
-        return paused && pauseGain <= 0f;
-    }
-
-    /** Moves {@code value} towards {@code target} by at most {@code step}. */
-    private static float approach(float value, float target, float step) {
-        return value < target ? Math.min(target, value + step) : Math.max(target, value - step);
-    }
-
-    /** Frees playbacks that were fading out when the music froze, so their tail isn't heard on resume. */
-    private void dropStopping() {
-        playbacks.values().removeIf(p -> {
-            if (p.isStopping()) {
-                p.close();
-                return true;
-            }
-            return false;
-        });
-    }
-
-    int voiceCount() {
-        int n = 0;
-        for (Playback p : playbacks.values()) {
-            n += p.voiceCount();
-        }
-        return n;
-    }
-
-    /** Peak absolute sample value of the last rendered buffer, after volume. */
-    float lastPeak() {
-        return lastPeak;
-    }
-
-    /** Renders {@code frames} frames of 16-bit stereo PCM into {@code out}. */
+    /** Renders {@code frames} frames into {@code out}. */
     void render(ShortBuffer out, int frames) {
+        long start = System.nanoTime();
         int samples = frames * 2;
         if (mix.length < samples) {
             mix = new float[samples];
         }
         Arrays.fill(mix, 0, samples, 0f);
-
-        if (!isFrozen()) {
-            for (Playback p : playbacks.values()) {
-                p.mixInto(mix, frames);
-            }
-            playbacks.values().removeIf(Playback::isFinished);
+        music.mixInto(mix, frames);
+        ambient.mixInto(mix, frames);
+        limit(samples);
+        for (int i = 0; i < samples; i++) {
+            out.put((short) (Math.max(-1f, Math.min(1f, mix[i])) * 32767f));
         }
-
-        float peak = 0f;
-        for (int i = 0; i < frames; i++) {
-            volume = approach(volume, targetVolume, volumeStep);
-            pauseGain = approach(pauseGain, paused ? 0f : 1f, pauseStep);
-            float gain = volume * pauseGain;
-            float l = mix[2 * i] * gain;
-            float r = mix[2 * i + 1] * gain;
-            peak = Math.max(peak, Math.max(Math.abs(l), Math.abs(r)));
-            out.put(toPcm(l));
-            out.put(toPcm(r));
-        }
-        lastPeak = peak;
-        if (isFrozen()) {
-            dropStopping();
-        }
+        double seconds = (System.nanoTime() - start) / 1e9;
+        load += 0.05 * (seconds * rate / frames - load);
     }
 
-    private static short toPcm(float s) {
-        if (s > 1f) {
-            s = 1f;
-        } else if (s < -1f) {
-            s = -1f;
+    /**
+     * Many sounds together can be louder than the output allows. Instead of cutting the waves off, which
+     * crackles, this turns the volume down for the moment. Sound within the limits passes unchanged.
+     */
+    private void limit(int samples) {
+        float peak = 0f;
+        for (int i = 0; i < samples; i++) {
+            peak = Math.max(peak, Math.abs(mix[i]));
         }
-        return (short) (s * 32767f);
+        float target = Math.min(1f, limiter + LIMITER_RELEASE * samples / 2 / rate);
+        if (peak * target > 1f) {
+            target = 1f / peak;
+        }
+        if (limiter == 1f && target == 1f) {
+            return;
+        }
+        int ramp = target < limiter ? LIMITER_ATTACK : samples / 2;
+        for (int i = 0; i < samples; i++) {
+            float t = Math.min(1f, (float) (i / 2 + 1) / ramp);
+            mix[i] *= limiter + (target - limiter) * t;
+        }
+        limiter = target;
+    }
+
+    /** Share of real time spent on decoding and mixing, 0..1, smoothed over about 2 seconds. */
+    double load() {
+        return load;
     }
 
     @Override
     public void close() {
-        playbacks.values().forEach(Playback::close);
-        playbacks.clear();
+        music.close();
+        ambient.close();
     }
 }

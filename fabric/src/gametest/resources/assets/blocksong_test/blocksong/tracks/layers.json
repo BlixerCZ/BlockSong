@@ -1,0 +1,11 @@
+{
+  "priority": 10005,
+  "when": "standing_on('emerald_block')",
+  "layers": [
+    "blocksong:example/night",
+    {"sound": "blocksong:example/cave", "volume": "block_nearby('redstone_block', 8)"}
+  ],
+  "volume_fade": 0.5,
+  "fade_in": 0,
+  "fade_out": 0.5
+}

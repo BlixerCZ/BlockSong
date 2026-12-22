@@ -1,0 +1,9 @@
+{
+  "type": "ambient",
+  "when": ["in_dimension('overworld')", "is_night", "!underwater"],
+  "music": "blocksong:example/crickets",
+  "volume": "raining ? 0.2 : sky_visible ? 1 : 0.3",
+  "volume_fade": 2,
+  "fade_in": 3,
+  "fade_out": 3
+}

@@ -1,7 +1,8 @@
 package dev.blocksong.audio;
 
 /**
- * One playing audio stream: source, resampling to the mixer rate, looping and a gain envelope.
+ * One playing audio stream: source, resampling to the mixer rate, looping, a fade envelope and the volume
+ * of its layer.
  * Owned by the audio thread.
  */
 final class Voice implements AutoCloseable {
@@ -23,10 +24,17 @@ final class Voice implements AutoCloseable {
     private float gain;
     private float targetGain;
     private float gainStep; // per output frame
+    private final int layer;
+    /** Volume of the layer, independent of fading in and out. */
+    private float level = 1f;
+    private float targetLevel = 1f;
+    private float levelStep; // per output frame
     private boolean stopWhenSilent;
     private int trailingFrames = 2;
 
-    Voice(PcmSource source, boolean loop, int outputRate) {
+    /** @param layer index of the layer it belongs to within its song */
+    Voice(PcmSource source, boolean loop, int outputRate, int layer) {
+        this.layer = layer;
         this.source = source;
         this.loop = loop;
         this.step = (double) source.sampleRate() / outputRate;
@@ -42,6 +50,22 @@ final class Voice implements AutoCloseable {
         } else {
             gainStep = (target - gain) / frames;
         }
+    }
+
+    int layer() {
+        return layer;
+    }
+
+    /** Moves the layer's volume to {@code target}; the full range 0..1 takes {@code frames}. */
+    void setLevel(float target, int frames) {
+        targetLevel = target;
+        levelStep = 1f / Math.max(1, frames);
+    }
+
+    /** Sets the layer's volume at once. */
+    void startAtLevel(float target) {
+        targetLevel = target;
+        level = target;
     }
 
     /** True once the voice will never produce sound again and can be removed. */
@@ -83,8 +107,11 @@ final class Voice implements AutoCloseable {
                     gainStep = 0f;
                 }
             }
-            mix[2 * i] += l * gain;
-            mix[2 * i + 1] += r * gain;
+            if (level != targetLevel) {
+                level = level < targetLevel ? Math.min(targetLevel, level + levelStep) : Math.max(targetLevel, level - levelStep);
+            }
+            mix[2 * i] += l * gain * level;
+            mix[2 * i + 1] += r * gain * level;
         }
         return to;
     }

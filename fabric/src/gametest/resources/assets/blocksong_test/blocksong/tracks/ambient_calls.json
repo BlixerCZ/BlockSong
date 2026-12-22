@@ -1,0 +1,8 @@
+{
+  "type": "ambient",
+  "when": "block_nearby('lapis_block', 8) && is_night",
+  "music": ["blocksong_test:low", "blocksong_test:high"],
+  "loop_delay": 0.5,
+  "fade_in": 0,
+  "fade_out": 0.5
+}

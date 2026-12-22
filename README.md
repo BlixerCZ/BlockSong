@@ -6,7 +6,7 @@ packs) and multi-layer tracks whose stems fade in and out with the environment.
 
 **Current state:** Fabric 26.2, client-only. Music is chosen by track files in resource packs (JSON with
 a small condition language, see [docs/SCRIPTING.md](docs/SCRIPTING.md)); when no track matches, vanilla
-music plays. The menu and the credits can have their own tracks too. A built-in "BlockSong Examples" resource pack has rules for day, night, caves, the Deep Dark,
+music plays. Tracks can have layers whose volume follows the game, and ambient tracks play over the music. The menu and the credits can have their own tracks too. A built-in "BlockSong Examples" resource pack has rules for day, night, caves, the Deep Dark,
 the Warden and bosses, with synthesized test loops.
 
 ## Settings
@@ -15,7 +15,7 @@ Stored in `config/blocksong.json`, read when the game starts.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `unfocused_volume` | `1.0` | Music volume while the game window is in the background, relative to the normal volume: `0` mutes it, `0.3` lowers it to 30 %, `1` changes nothing. In game: `/blocksong unfocused_volume 0.3` |
+| `unfocused_volume` | `1.0` | Volume of music and ambient tracks while the game window is in the background, relative to the normal volume: `0` mutes it, `0.3` lowers it to 30 %, `1` changes nothing. In game: `/blocksong unfocused_volume 0.3` |
 
 While you can hear a jukebox, the music fades out and pauses, and continues from the same place when the
 song ends or you walk away. This also holds back vanilla music.
@@ -45,7 +45,8 @@ common/        loader-independent code, compiled against plain vanilla Minecraft
   audio/       software mixer + OpenAL streaming output (no Minecraft classes)
   script/      track files: TrackParser, TrackLibrary (resource reload listener)
   script/expr/ condition language: lexer, parser, type-checking compiler (no Minecraft classes)
-  music/       MusicDirector (picks what plays), GameEnvironment (game state for conditions),
+  music/       MusicDirector (picks what plays), AmbientDirector, TrackPlayer (plays one track),
+               SongLoader (background loading), GameEnvironment (game state for conditions),
                JukeboxTracker (pauses the music for jukeboxes), StructureTracker (asks the integrated server which structures the player is in)
   blocks/      BlockScanner (remembers where the blocks scripts ask about are)
   config/      player settings in config/blocksong.json
@@ -65,7 +66,9 @@ self-contained. The structure follows the CC0 [MultiLoader-Template](https://git
 LWJGL), resampled to 48 kHz, gain-enveloped and summed in a software `Mixer`, and the result is streamed
 through a single OpenAL source in Minecraft's own context. Mixing in software keeps layers sample-aligned
 and gives gapless loops and smooth crossfades. A track with several songs or a `loop_delay` is one `Playback`
-that moves from song to song on the exact frame; `MusicDirector` loads the next one 10 s ahead. The volume follows the Music and Master sliders.
+that moves from song to song on the exact frame; `TrackPlayer` loads the next one 10 s ahead. Music and
+ambient sounds are two `Bus`es with their own volume and pause. If the sum gets too loud, a limiter turns it
+down instead of clipping. The volumes follow the Music, Ambient/Environment and Master sliders.
 
 The OpenAL context belongs to Minecraft's `SoundEngine`, so `SoundEngineMixin` stops the output before
 the engine destroys it (F3+T, device change, quit) and restarts it afterwards; playback state survives.
@@ -91,4 +94,4 @@ answer is only counted again when the player has moved to another block or somet
 ## Example audio
 
 The loops in `resourcepacks/examples/assets/blocksong/sounds/example/` (day, night, cave, deep_dark,
-danger) were synthesized for this project, so they can be shipped freely.
+danger, crickets) were synthesized for this project, so they can be shipped freely.

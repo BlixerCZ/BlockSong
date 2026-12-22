@@ -17,7 +17,8 @@ class MixerTest {
     /** Interpolation spreads the edges of a song over a few frames. */
     private static final int EDGE = 4;
 
-    private final Mixer mixer = new Mixer(RATE);
+    private final Mixer output = new Mixer(RATE);
+    private final Bus music = output.music;
     private final List<Tone> tones = new ArrayList<>();
 
     /** A constant level, so the output shows which song is playing. */
@@ -64,10 +65,12 @@ class MixerTest {
         }
     }
 
+    private static final float[][] FULL = {{1f}};
+
     private Playback.Song song(float level, int length) {
         Tone tone = new Tone(level, length);
         tones.add(tone);
-        return new Playback.Song(List.of(new Voice(tone, false, RATE)), new float[]{1f}, "song" + level);
+        return new Playback.Song(0, List.of(new Voice(tone, false, RATE, 0)), "song" + level);
     }
 
     /** Renders at least {@code frames} frames and returns the left channel as levels. */
@@ -76,7 +79,7 @@ class MixerTest {
         ShortBuffer pcm = ShortBuffer.allocate(BUFFER * 2);
         while (out.size() < frames) {
             pcm.clear();
-            mixer.render(pcm, BUFFER);
+            output.render(pcm, BUFFER);
             for (int i = 0; i < BUFFER; i++) {
                 out.add(pcm.get(2 * i) / 32767f);
             }
@@ -99,8 +102,8 @@ class MixerTest {
 
     @Test
     void nextSongFollowsWithoutAGap() {
-        mixer.play("a", new Playback(song(0.25f, 500), 0, true));
-        mixer.queueNext("a", song(0.5f, 400), 0);
+        music.play("a", new Playback(song(0.25f, 500), FULL, 0, true));
+        music.queueNext("a", song(0.5f, 400), 0);
         List<Float> out = render(960);
         assertNear(500, count(out, 0.25f));
         assertNear(400, count(out, 0.5f));
@@ -110,77 +113,140 @@ class MixerTest {
 
     @Test
     void gapIsExact() {
-        mixer.play("a", new Playback(song(0.25f, 300), 0, true));
-        mixer.queueNext("a", song(0.5f, 5000), 777);
+        music.play("a", new Playback(song(0.25f, 300), FULL, 0, true));
+        music.queueNext("a", song(0.5f, 5000), 777);
         List<Float> out = render(2000);
         int end = out.lastIndexOf(pcm(0.25f));
         int start = out.indexOf(pcm(0.5f));
         assertNear(777, start - end);
-        assertEquals("song0.5", mixer.active().songName());
+        assertEquals("song0.5", music.active().songName());
     }
 
     @Test
     void gapCountsFromTheEndOfTheSongEvenIfTheNextOneComesLate() {
-        mixer.play("a", new Playback(song(0.25f, 100), 0, true));
+        music.play("a", new Playback(song(0.25f, 100), FULL, 0, true));
         List<Float> out = render(300);
-        assertEquals("", mixer.active().songName());
-        assertEquals(1, mixer.needingNext(0).size());
-        mixer.queueNext("a", song(0.5f, 5000), 500);
-        assertTrue(mixer.active().gapLeft() > 0 && mixer.active().gapLeft() < 300, "already waited: " + mixer.active().gapLeft());
+        assertEquals("", music.active().songName());
+        assertEquals(1, music.needingNext(0).size());
+        music.queueNext("a", song(0.5f, 5000), 500);
+        assertTrue(music.active().gapLeft() > 0 && music.active().gapLeft() < 300, "already waited: " + music.active().gapLeft());
         out.addAll(render(1000));
         assertNear(600, out.indexOf(pcm(0.5f)));
     }
 
     @Test
     void asksForTheNextSongOncePerCycleShortlyBeforeTheEnd() {
-        mixer.play("a", new Playback(song(0.25f, 1000), 0, true));
-        assertEquals(Map.of(), mixer.needingNext(200));
+        music.play("a", new Playback(song(0.25f, 1000), FULL, 0, true));
+        assertEquals(Map.of(), music.needingNext(200));
         render(850);
-        assertEquals(Map.of("a", 0), mixer.needingNext(200));
-        mixer.queueNext("a", song(0.5f, 1000), 0);
-        assertEquals(Map.of(), mixer.needingNext(200));
+        assertEquals(Map.of("a", 0), music.needingNext(200));
+        music.queueNext("a", song(0.5f, 1000), 0);
+        assertEquals(Map.of(), music.needingNext(200));
         render(1100);
-        assertEquals(Map.of("a", 1), mixer.needingNext(200));
+        assertEquals(Map.of("a", 1), music.needingNext(200));
     }
 
     @Test
     void pauseFreezesTheSongAndTheGap() {
-        mixer.play("a", new Playback(song(0.25f, 300), 0, true));
-        mixer.queueNext("a", song(0.5f, 5000), 1000);
+        music.play("a", new Playback(song(0.25f, 300), FULL, 0, true));
+        music.queueNext("a", song(0.5f, 5000), 1000);
         render(640);
-        mixer.setPaused(true, 1);
+        music.setPaused(true, 1);
         render(BUFFER);
-        long left = mixer.active().gapLeft();
+        long left = music.active().gapLeft();
         assertTrue(left > 500, "in the gap: " + left);
         assertEquals(0, count(render(3000), 0.5f));
-        assertEquals(left, mixer.active().gapLeft());
-        mixer.setPaused(false, 1);
+        assertEquals(left, music.active().gapLeft());
+        music.setPaused(false, 1);
         assertTrue(count(render(1500), 0.5f) > 500, "the next song must play after the pause");
     }
 
     @Test
     void stoppingFreesEverything() {
-        mixer.play("fading", new Playback(song(0.25f, 5000), 0, true));
-        mixer.queueNext("fading", song(0.5f, 5000), 0);
-        mixer.play("in gap", new Playback(song(0.1f, 10), 0, true));
-        mixer.queueNext("in gap", song(0.1f, 5000), 5000);
+        music.play("fading", new Playback(song(0.25f, 5000), FULL, 0, true));
+        music.queueNext("fading", song(0.5f, 5000), 0);
+        music.play("in gap", new Playback(song(0.1f, 10), FULL, 0, true));
+        music.queueNext("in gap", song(0.1f, 5000), 5000);
         render(200);
-        mixer.stop("fading", 100);
-        mixer.stop("in gap", 100);
-        mixer.queueNext("fading", song(0.5f, 5000), 0);
+        music.stop("fading", 100);
+        music.stop("in gap", 100);
+        music.queueNext("fading", song(0.5f, 5000), 0);
         render(300);
-        mixer.queueNext("fading", song(0.5f, 5000), 0); // too late, the playback is gone
-        assertEquals(0, mixer.voiceCount());
+        music.queueNext("fading", song(0.5f, 5000), 0); // too late, the playback is gone
+        assertEquals(0, music.voiceCount());
         assertTrue(tones.stream().allMatch(t -> t.closed), "every source must be closed");
-        assertEquals(0f, mixer.lastPeak());
+        assertEquals(0f, music.lastPeak());
+    }
+
+    private Playback layers(float[][] levels, float... tones) {
+        List<Voice> voices = new ArrayList<>();
+        for (int i = 0; i < tones.length; i++) {
+            voices.add(new Voice(new Tone(tones[i], 1_000_000), false, RATE, i));
+        }
+        return new Playback(new Playback.Song(0, voices, "layers"), levels, 0, false);
+    }
+
+    private static float last(List<Float> levels) {
+        return levels.get(levels.size() - 1);
+    }
+
+    @Test
+    void layerVolumesChangeSmoothlyWhilePlaying() {
+        music.play("a", layers(new float[][]{{1f, 0f}}, 0.2f, 0.4f));
+        assertEquals(0.2f, last(render(100)), 0.001f);
+        music.setLevels("a", new float[][]{{0.5f, 1f}}, 1000);
+        List<Float> out = render(500);
+        for (int i = 1; i < out.size(); i++) {
+            assertTrue(Math.abs(out.get(i) - out.get(i - 1)) < 0.001f, "no jumps");
+        }
+        assertEquals(0.1f + 0.4f * out.size() / 1000, last(out), 0.005f); // half of the way for the second layer
+        assertEquals(0.5f, last(render(700)), 0.001f);
+    }
+
+    @Test
+    void everySongHasItsOwnLayerVolumes() {
+        Playback.Song second = new Playback.Song(1, List.of(new Voice(new Tone(0.4f, 5000), false, RATE, 0)), "second");
+        music.play("a", new Playback(song(0.4f, 200), new float[][]{{1f}, {0.5f}}, 0, true));
+        music.queueNext("a", second, 0);
+        assertEquals(0.4f, last(render(128)), 0.001f);
+        assertEquals(0.2f, last(render(200)), 0.001f);
+        music.setLevels("a", new float[][]{{1f}, {0.25f}}, 1);
+        assertEquals(0.1f, last(render(100)), 0.001f);
+    }
+
+    @Test
+    void busesAreIndependent() {
+        music.play("a", layers(FULL, 0.2f));
+        output.ambient.play("a", layers(FULL, 0.4f));
+        assertEquals(0.6f, last(render(100)), 0.001f);
+        output.ambient.setVolume(0.5f, 1);
+        assertEquals(0.4f, last(render(100)), 0.001f);
+        music.setPaused(true, 1);
+        assertEquals(0.2f, last(render(100)), 0.001f);
+        output.ambient.stop("a", 1);
+        assertEquals(0f, last(render(100)));
+        assertEquals(1, music.voiceCount());
+        assertEquals(0, output.ambient.voiceCount());
+    }
+
+    @Test
+    void limiterAvoidsClippingAndRecovers() {
+        music.play("a", layers(FULL, 0.9f));
+        assertEquals(0.9f, last(render(100)), 0.001f); // untouched
+        output.ambient.play("b", layers(FULL, 0.9f));
+        List<Float> loud = render(1000);
+        assertEquals(1f, last(loud), 0.001f);
+        output.ambient.stop("b", 1);
+        render(3000);
+        assertEquals(0.9f, last(render(100)), 0.001f);
     }
 
     @Test
     void loopingVoiceNeverNeedsANextSong() {
         Tone tone = new Tone(0.25f, 100);
-        mixer.play("a", new Playback(new Playback.Song(List.of(new Voice(tone, true, RATE)), new float[]{1f}, "loop"), 0, false));
+        music.play("a", new Playback(new Playback.Song(0, List.of(new Voice(tone, true, RATE, 0)), "loop"), FULL, 0, false));
         List<Float> out = render(2000);
         assertTrue(count(out, 0.25f) >= out.size() - EDGE, "the loop must be gapless");
-        assertEquals(Map.of(), mixer.needingNext(1_000_000));
+        assertEquals(Map.of(), music.needingNext(1_000_000));
     }
 }

@@ -44,12 +44,14 @@ my_music_pack/
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `when` | yes, in a world | Condition, a string or a list of strings that must all be true. `"true"` always matches. |
+| `type` | no | `"music"` (default), or `"ambient"` for sounds that play over the music, see [Ambient sounds](#ambient-sounds). |
 | `context` | no | Where the track plays: `"world"` (default), `"menu"` or `"credits"`, see [Menu and credits](#menu-and-credits). |
 | `music` | one of | Sound id to play, or a list of [alternative songs](#several-songs-and-pauses). |
-| `layers` | one of | Several sounds that play together, in sync: `["a:x", {"sound": "a:y", "volume": 0.5}]`. All stems should have the same length. |
+| `layers` | one of | Several sounds that play together, in sync: `["a:x", {"sound": "a:y", "volume": 0.5}]`. All of them should have the same length. See [Layers](#layers). |
 | `loop_delay` | no | Seconds of silence before the music plays again: a number, or a range like `[30, 90]` to pick from at random. `0`–`3600`, default `0` (a gapless loop). |
 | `priority` | no | Whole number, default `0`. Higher wins. |
-| `volume` | no | `0`–`1`, default `1`. |
+| `volume` | no | `0`–`1`, default `1`. May be an [expression](#layers) that follows the game. |
+| `volume_fade` | no | Seconds a volume expression takes to go from 0 to 1 or back, default `2`. Smaller changes are quicker. |
 | `fade_in` / `fade_out` | no | Seconds, default `2`. `fade_out` is used when this track stops or is replaced. |
 | `enabled` | no | `false` hides the track (useful to override a track from another pack). |
 
@@ -72,6 +74,50 @@ my_music_pack/
   track is replaced, the new one starts at once, without waiting for the delay.
 - The delay stands still while a jukebox pauses the music.
 - During the silence `/blocksong status` shows how long it takes until the next song.
+
+### Layers
+
+```json
+{
+  "when": "in_dimension('overworld') && y < 50",
+  "layers": [
+    "mymusic:cave_base",
+    {"sound": "mymusic:cave_drums", "volume": "entity_nearby('#minecraft:undead', 16)"},
+    {"sound": "mymusic:cave_strings", "volume": "clamp((30 - y) / 60, 0, 1)"}
+  ],
+  "volume_fade": 3
+}
+```
+
+- All layers start together and stay in sync all the time, also the silent ones. That way an instrument can
+  join in the middle of a bar.
+- A `volume` in quotes is an expression: a number (limited to `0`–`1`), or a condition (true is `1`, false
+  is `0`). It is evaluated four times a second and the volume glides to the new value.
+- Expressions work for the `volume` of a layer, of an alternative song and of the whole track; the track's
+  volume multiplies the others.
+- Layers of a loop should have exactly the same length, otherwise they drift apart.
+- Every layer costs as much as a separate song, even while it is silent. `/blocksong status` shows the
+  layers' volumes and the load of the audio thread.
+
+### Ambient sounds
+
+```json
+{
+  "type": "ambient",
+  "when": "in_biome('#minecraft:is_forest') && is_night",
+  "music": ["mymusic:owl_1", "mymusic:owl_2"],
+  "loop_delay": [10, 40],
+  "volume": 0.6
+}
+```
+
+- Ambient tracks play over the music (also vanilla music) and never replace it. **All** whose condition
+  holds play at once, up to 8; if there are more, the ones with the highest `priority`.
+- They start right away and end after their condition has not held for 1 second.
+- Their volume follows the Ambient/Environment slider. They go on next to a jukebox and pause with the game.
+- All other fields work as for music, including `layers`, `context` and volume expressions.
+- Unlike music, where the search ends with the first match, the conditions of all ambient tracks are tested
+  every time. Start them with something cheap like `in_dimension(...)`.
 
 ### Menu and credits
 
@@ -196,7 +242,7 @@ underwater && between(time, 13000, 23000)
 
 | Command | Shows |
 | --- | --- |
-| `/blocksong status` | What plays (track and song), engine state, structures here, load errors |
+| `/blocksong status` | What plays (track, song, layers, ambient tracks), engine state and load, structures here, load errors |
 | `/blocksong tracks` | Every track by priority, ✔ if its condition holds right now |
 | `/blocksong vars` | Current value of every variable |
 | `/blocksong eval <expression>` | Evaluates any expression now, e.g. `/blocksong eval in_biome('#minecraft:is_ocean')` |

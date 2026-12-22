@@ -1,0 +1,8 @@
+{
+  "type": "ambient",
+  "when": "block_nearby('lapis_block', 8)",
+  "music": "blocksong:example/cave",
+  "volume": "is_night ? 0.5 : 1",
+  "fade_in": 0,
+  "fade_out": 0.5
+}

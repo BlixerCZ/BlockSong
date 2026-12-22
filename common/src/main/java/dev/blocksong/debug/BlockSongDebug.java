@@ -33,7 +33,7 @@ public final class BlockSongDebug {
     public static List<Component> status(Minecraft minecraft) {
         MusicDirector director = MusicDirector.get();
         TrackLibrary.Snapshot library = TrackLibrary.get().snapshot();
-        MusicEngine.Stats stats = director.engine().stats();
+        MusicEngine.Stats stats = director.engine().music().stats();
         List<Component> lines = new ArrayList<>();
         lines.add(header("status"));
 
@@ -48,6 +48,18 @@ public final class BlockSongDebug {
             lines.add(label("Song: ").append(Component.literal(String.format(Locale.ROOT, "next one in %.0f s (loop_delay)", stats.gapSeconds()))
                     .withStyle(ChatFormatting.YELLOW)));
         }
+        if (current != null && current.songs().size() == 1 && current.songs().getFirst().layers().size() > 1 && director.currentLevels().length > 0) {
+            lines.add(label("Layers:"));
+            List<TrackDefinition.Layer> layers = current.songs().getFirst().layers();
+            for (int i = 0; i < layers.size(); i++) {
+                lines.add(layerLine(layers.get(i), director.currentLevels()[0][i]));
+            }
+        }
+        List<TrackDefinition> ambient = director.ambientTracks();
+        if (!ambient.isEmpty()) {
+            lines.add(label("Ambient: ").append(Component.literal(String.join(", ", ambient.stream().map(TrackDefinition::id).toList()))
+                    .withStyle(ChatFormatting.GREEN)));
+        }
         TrackDefinition pending = director.pendingTrack();
         if (pending != null) {
             lines.add(label("Switching to: ").append(Component.literal(pending.id()).withStyle(ChatFormatting.YELLOW)));
@@ -56,8 +68,11 @@ public final class BlockSongDebug {
             lines.add(label("Paused: ").append(Component.literal("a jukebox is playing nearby").withStyle(ChatFormatting.YELLOW)));
         }
         lines.add(label("Volume in background: ").append(Component.literal(format(ConfigManager.get().unfocusedVolume())).withStyle(ChatFormatting.WHITE)));
-        lines.add(label("Engine: ").append(Component.literal(String.format(Locale.ROOT, "%s, %d voice(s), level %.2f, %d underrun(s)",
-                stats.outputRunning() ? "running" : "stopped", stats.voices(), stats.peak(), stats.underruns())).withStyle(ChatFormatting.WHITE)));
+        lines.add(label("Engine: ").append(Component.literal(String.format(Locale.ROOT, "%s, %d music + %d ambient stream(s), level %.2f, %d underrun(s)",
+                stats.outputRunning() ? "running" : "stopped", stats.voices(), director.engine().ambient().stats().voices(), stats.peak(), stats.underruns()))
+                .withStyle(ChatFormatting.WHITE)));
+        lines.add(label("Audio thread: ").append(Component.literal(String.format(Locale.ROOT, "%.2f %% of one processor core",
+                director.engine().load() * 100)).withStyle(ChatFormatting.WHITE)));
         if (director.isLoading()) {
             lines.add(label("Loading: ").append(Component.literal("sound files of " + (current != null ? current.id() : "?")).withStyle(ChatFormatting.YELLOW)));
         }
@@ -101,21 +116,26 @@ public final class BlockSongDebug {
         GameEnvironment env = new GameEnvironment(minecraft, director);
         TrackDefinition current = director.currentTrack();
         List<Component> lines = new ArrayList<>();
-        lines.add(header("tracks (highest priority first; the first match plays)"));
+        lines.add(header("tracks (highest priority first; the first match plays, and all matching ambient ones)"));
+        List<String> ambientIds = director.ambientTracks().stream().map(TrackDefinition::id).toList();
         boolean chosen = false;
         for (TrackDefinition track : TrackLibrary.get().snapshot().tracks()) {
             boolean inWorld = track.context() == TrackDefinition.Context.WORLD;
             boolean match = inWorld && director.test(track, env);
-            boolean playing = current != null && current.id().equals(track.id());
+            boolean ambient = track.type() == TrackDefinition.Type.AMBIENT;
+            boolean playing = ambient ? ambientIds.contains(track.id()) : current != null && current.id().equals(track.id());
             MutableComponent line = Component.literal(match ? " ✔ " : " ✘ ").withStyle(match ? ChatFormatting.GREEN : ChatFormatting.DARK_GRAY)
                     .append(Component.literal(String.format(Locale.ROOT, "%5d ", track.priority())).withStyle(ChatFormatting.GRAY))
-                    .append(Component.literal(track.id()).withStyle(playing ? ChatFormatting.GREEN : match && !chosen ? ChatFormatting.YELLOW : ChatFormatting.WHITE));
+                    .append(Component.literal(track.id()).withStyle(playing ? ChatFormatting.GREEN : match && !chosen && !ambient ? ChatFormatting.YELLOW : ChatFormatting.WHITE));
+            if (ambient) {
+                line.append(Component.literal("  ambient").withStyle(ChatFormatting.DARK_AQUA));
+            }
             if (playing) {
                 line.append(Component.literal("  ♪ playing").withStyle(ChatFormatting.GREEN));
             }
             lines.add(line);
             lines.add(Component.literal("         " + (inWorld ? track.when().source() : "context: " + track.context().scriptName())).withStyle(ChatFormatting.DARK_GRAY));
-            chosen |= match;
+            chosen |= match && !ambient;
         }
         if (lines.size() == 1) {
             lines.add(Component.literal("No tracks loaded.").withStyle(ChatFormatting.GRAY));
@@ -183,7 +203,7 @@ public final class BlockSongDebug {
     public static List<Component> unfocusedVolume() {
         float volume = ConfigManager.get().unfocusedVolume();
         String meaning = volume <= 0f ? " (muted)" : volume >= 1f ? " (unchanged)" : "";
-        return List.of(label("Music volume while the game window is in the background: ")
+        return List.of(label("Volume while the game window is in the background: ")
                 .append(Component.literal(format(volume) + meaning).withStyle(ChatFormatting.WHITE)));
     }
 
@@ -204,6 +224,15 @@ public final class BlockSongDebug {
                     .append(Component.literal(" (" + v.type() + ") " + v.description()).withStyle(ChatFormatting.GRAY)));
         }
         return lines;
+    }
+
+    private static Component layerLine(TrackDefinition.Layer layer, float level) {
+        MutableComponent line = Component.literal(String.format(Locale.ROOT, " %3.0f %% ", level * 100)).withStyle(level > 0 ? ChatFormatting.GREEN : ChatFormatting.DARK_GRAY)
+                .append(Component.literal(layer.sound()).withStyle(ChatFormatting.WHITE));
+        if (layer.volume().expression() != null) {
+            line.append(Component.literal("  " + layer.volume().expression().source()).withStyle(ChatFormatting.DARK_GRAY));
+        }
+        return line;
     }
 
     private static MutableComponent header(String title) {

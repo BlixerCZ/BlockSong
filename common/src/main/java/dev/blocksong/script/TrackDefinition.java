@@ -2,25 +2,42 @@ package dev.blocksong.script;
 
 import dev.blocksong.script.expr.Expression;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.List;
 import java.util.Locale;
 
 /**
  * One music rule loaded from {@code assets/<namespace>/blocksong/tracks/<name>.json}.
  *
- * @param id        {@code <namespace>:<name>}, from the file location
- * @param source    resource pack the file came from
- * @param context   where the track may play
- * @param priority  when several tracks match, the highest priority plays
- * @param when      condition for playing this track; always true outside of {@link Context#WORLD}
- * @param songs     alternatives, one of which plays at a time; at least one
- * @param loopDelay silence between two songs, or between repeats of the only one
- * @param volume    overall volume of the track, 0..1
- * @param fadeIn    seconds to fade in when the track starts; later songs of the track start at full volume
- * @param fadeOut   seconds to fade out when another track takes over or the music stops
+ * @param id         {@code <namespace>:<name>}, from the file location
+ * @param source     resource pack the file came from
+ * @param type       what it plays as
+ * @param context    where the track may play
+ * @param priority   when several tracks match, the highest priority plays
+ * @param when       condition for playing this track; always true outside of {@link Context#WORLD}
+ * @param songs      alternatives, one of which plays at a time; at least one
+ * @param loopDelay  silence between two songs, or between repeats of the only one
+ * @param volume     overall volume of the track
+ * @param volumeFade seconds the volumes of the track and its layers take for a change from 0 to 1
+ * @param fadeIn     seconds to fade in when the track starts; later songs of the track start at full volume
+ * @param fadeOut    seconds to fade out when another track takes over or the music stops
  */
-public record TrackDefinition(String id, String source, Context context, int priority, Expression when, List<Song> songs,
-                              Delay loopDelay, float volume, float fadeIn, float fadeOut) {
+public record TrackDefinition(String id, String source, Type type, Context context, int priority, Expression when, List<Song> songs,
+                              Delay loopDelay, Volume volume, float volumeFade, float fadeIn, float fadeOut) {
+    /** What a track plays as. */
+    public enum Type {
+        /** Only the matching track with the highest priority plays. */
+        MUSIC,
+        /** Plays over the music, together with other ambient tracks. */
+        AMBIENT;
+
+        /** The name used in track files, e.g. {@code ambient}. */
+        public String scriptName() {
+            return name().toLowerCase(Locale.ROOT);
+        }
+    }
+
     /** The part of the game a track belongs to. Only tracks of the current one are considered. */
     public enum Context {
         /** Playing in a world. */
@@ -48,9 +65,9 @@ public record TrackDefinition(String id, String source, Context context, int pri
     /**
      * @param sound  sound id like vanilla's sounds.json: {@code blocksong:example/day} is the file
      *               {@code assets/blocksong/sounds/example/day.ogg}
-     * @param volume volume of this layer, 0..1
+     * @param volume volume of this layer; changes while the layers keep playing in sync
      */
-    public record Layer(String sound, float volume) {
+    public record Layer(String sound, Volume volume) {
         /** Path of the .ogg file inside the namespace, e.g. {@code sounds/example/day.ogg}. */
         public String filePath() {
             int colon = sound.indexOf(':');
@@ -67,8 +84,23 @@ public record TrackDefinition(String id, String source, Context context, int pri
         return songs.size() == 1 && loopDelay.max() <= 0f;
     }
 
-    /** True if both definitions play the same audio, so a reload can keep it playing. */
+    /** Sound ids by song and layer. */
+    public List<List<String>> sounds() {
+        return songs.stream().map(song -> song.layers().stream().map(Layer::sound).toList()).toList();
+    }
+
+    /** True if a volume follows the game. */
+    public boolean hasDynamicVolume() {
+        return volume.isDynamic() || songs.stream().anyMatch(song -> song.layers().stream().anyMatch(layer -> layer.volume().isDynamic()));
+    }
+
+    /** True if both definitions play the same audio, volumes aside, so a reload can keep it playing. */
     public boolean sameAudioAs(TrackDefinition other) {
-        return other != null && songs.equals(other.songs) && isGaplessLoop() == other.isGaplessLoop();
+        return other != null && sounds().equals(other.sounds()) && isGaplessLoop() == other.isGaplessLoop();
+    }
+
+    /** True if {@code other} is this track, possibly loaded again with other settings but the same audio. */
+    public boolean sameTrack(@Nullable TrackDefinition other) {
+        return other == this || (other != null && id.equals(other.id()) && type == other.type() && sameAudioAs(other));
     }
 }
