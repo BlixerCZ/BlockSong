@@ -1,4 +1,4 @@
-package dev.blocksong.mixin;
+package dev.blocksong.version.mixin;
 
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelEventHandler;

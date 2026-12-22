@@ -1,4 +1,4 @@
-// Conventions for loader projects (fabric, later neoforge): they compile the sources and
+// Conventions for loader projects on the same Minecraft version as :common: they compile the sources and
 // package the resources of :common directly into their own jar.
 plugins {
     id 'multiloader-common'

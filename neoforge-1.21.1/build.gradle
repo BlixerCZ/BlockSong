@@ -1,0 +1,123 @@
+// NeoForge for Minecraft 1.21.1. Shares the code and resources of :common, except for what depends on the
+// Minecraft version (package dev.blocksong.version), which it has its own copy of.
+plugins {
+    id 'multiloader-common'
+    id 'net.neoforged.moddev'
+}
+
+base {
+    archivesName = "${mod_id}-neoforge-${minecraft_version}"
+}
+
+// Classes that only have another name in this version are renamed while copying.
+def shareSources = { String taskName, Object source, String target, Closure<String> rename ->
+    tasks.register(taskName, Sync) {
+        from(source)
+        into(layout.buildDirectory.dir(target))
+        filteringCharset = 'UTF-8'
+        filter { String line ->
+            rename(line.replaceAll(/\bIdentifier\b/, 'ResourceLocation').replaceAll(/\.identifier\(\)/, '.location()'))
+        }
+    }
+}
+def common = project(':common').projectDir
+def fabricGametest = project(':fabric').file('src/gametest')
+def sharedJava = shareSources('sharedJava', "$common/src/main/java", 'generated/sharedJava') { it }
+def sharedTestJava = shareSources('sharedTestJava', "$common/src/test/java", 'generated/sharedTestJava') { it }
+// The in-game test uses Fabric's gametest API, which src/gametest has a stand-in for.
+def sharedGametestJava = shareSources('sharedGametestJava', "$fabricGametest/java", 'generated/sharedGametestJava') {
+    it.replaceAll(/net\.fabricmc\.fabric\.api\.client\.gametest\.v1\.(context\.|world\.)?/, 'dev.blocksong.gametest.harness.')
+}
+sharedJava.configure { exclude('dev/blocksong/version/**') }
+sharedGametestJava.configure { exclude('**/TestVersion.java') }
+
+def sharedGametestResources = tasks.register('sharedGametestResources', Sync) {
+    from("$fabricGametest/resources")
+    into(layout.buildDirectory.dir('generated/sharedGametestResources'))
+    exclude('fabric.mod.json')
+}
+
+def sharedResources = tasks.register('sharedResources', Sync) {
+    from("$common/src/main/resources")
+    into(layout.buildDirectory.dir('generated/sharedResources'))
+    exclude('blocksong.version.mixins.json', 'resourcepacks/examples/pack.mcmeta')
+}
+
+sourceSets {
+    main {
+        java.srcDir(sharedJava)
+        resources.srcDir(sharedResources)
+    }
+    test.java.srcDir(sharedTestJava)
+    gametest {
+        java.srcDir(sharedGametestJava)
+        resources.srcDir(sharedGametestResources)
+        compileClasspath += sourceSets.main.output
+    }
+}
+
+def gametestDir = layout.buildDirectory.dir('run/gametest').get().asFile
+
+neoForge {
+    version = neoforge_version
+    addModdingDependenciesTo(sourceSets.gametest)
+    mods {
+        blocksong {
+            sourceSet(sourceSets.main)
+        }
+        blocksongGametest {
+            sourceSet(sourceSets.gametest)
+        }
+    }
+    runs {
+        client {
+            client()
+            gameDirectory = file('runs/client')
+            loadedMods = [mods.blocksong]
+        }
+        // Automated in-game test: ./gradlew :neoforge-1.21.1:runGametest
+        gametest {
+            client()
+            gameDirectory = gametestDir
+            sourceSet = sourceSets.gametest
+            loadedMods = [mods.blocksongGametest] // BlockSong itself comes from its finished jar, see prepareGametest
+        }
+    }
+}
+
+// Every test starts with a new profile: the jar to be released, no world, no BlockSong config, and quiet.
+def prepareGametest = tasks.register('prepareGametest') {
+    def modJar = tasks.named('jar', Jar).flatMap { it.archiveFile }
+    inputs.file(modJar)
+    doLast {
+        delete(gametestDir)
+        copy {
+            from(modJar)
+            into(new File(gametestDir, 'mods'))
+        }
+        new File(gametestDir, 'options.txt').text = [
+                'version:3955', 'onboardAccessibility:false', 'pauseOnLostFocus:false', 'tutorialStep:none',
+                'renderDistance:5', 'soundCategory_master:0.02', 'soundCategory_music:0.0'
+        ].join('\n') + '\n'
+    }
+}
+tasks.matching { it.name == 'runGametest' }.configureEach { dependsOn(prepareGametest) }
+
+dependencies {
+    compileOnly("org.jspecify:jspecify:${jspecify_version}")
+    gametestCompileOnly("org.jspecify:jspecify:${jspecify_version}")
+
+    testImplementation(platform("org.junit:junit-bom:${junit_version}"))
+    testImplementation('org.junit.jupiter:junit-jupiter')
+    testCompileOnly("org.jspecify:jspecify:${jspecify_version}")
+    testRuntimeOnly('org.junit.platform:junit-platform-launcher')
+    testRuntimeOnly("com.google.code.gson:gson:${gson_version}")
+}
+
+tasks.named('test', Test) {
+    useJUnitPlatform()
+    testLogging {
+        events 'failed'
+        exceptionFormat 'full'
+    }
+}

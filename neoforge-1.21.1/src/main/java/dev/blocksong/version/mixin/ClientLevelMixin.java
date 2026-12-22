@@ -1,4 +1,4 @@
-package dev.blocksong.mixin;
+package dev.blocksong.version.mixin;
 
 import dev.blocksong.music.MusicDirector;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -14,11 +14,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class ClientLevelMixin {
     @Inject(method = "onChunkLoaded", at = @At("TAIL"))
     private void blocksong$onChunkLoaded(ChunkPos pos, CallbackInfo ci) {
-        MusicDirector.get().blocks().onChunkChanged((ClientLevel) (Object) this, pos.x(), pos.z());
+        MusicDirector.get().blocks().onChunkChanged((ClientLevel) (Object) this, pos.x, pos.z);
     }
 
     @Inject(method = "unload", at = @At("TAIL"))
     private void blocksong$onChunkUnloaded(LevelChunk chunk, CallbackInfo ci) {
-        MusicDirector.get().blocks().onChunkChanged((ClientLevel) (Object) this, chunk.getPos().x(), chunk.getPos().z());
+        MusicDirector.get().blocks().onChunkChanged((ClientLevel) (Object) this, chunk.getPos().x, chunk.getPos().z);
     }
 }

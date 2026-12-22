@@ -146,6 +146,9 @@ Entering or leaving a world and the credits changes it at once.
 Operators: `&&` `||` `!` (or `and` `or` `not`), `==` `!=` `<` `<=` `>` `>=`, `+` `-` `*` `/` `%`,
 parentheses and `condition ? a : b`. Strings use `'single'` or `"double"` quotes.
 
+Ids and tags are those of the Minecraft version being played: in 1.21.1, for example, `#minecraft:dirt` contains
+grass blocks, in 26.2 it does not. An id that does not exist is simply never found.
+
 Ids may leave out `minecraft:`. Where tags are allowed, write them with `#`, e.g. `'#minecraft:is_forest'`.
 
 ### Variables

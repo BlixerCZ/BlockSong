@@ -8,12 +8,12 @@ import dev.blocksong.perf.TimingWindow;
 import dev.blocksong.script.TrackDefinition;
 import dev.blocksong.script.TrackLibrary;
 import dev.blocksong.script.expr.Environment;
+import dev.blocksong.version.Game;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.WinScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.util.profiling.Profiler;
 import net.minecraft.util.profiling.ProfilerFiller;
 import org.jspecify.annotations.Nullable;
 
@@ -166,7 +166,7 @@ public final class MusicDirector {
     /** Called at the end of every client tick. */
     public void tick(Minecraft minecraft) {
         long start = System.nanoTime();
-        ProfilerFiller profiler = Profiler.get();
+        ProfilerFiller profiler = Game.profiler(minecraft);
         profiler.push("blocksong");
         try {
             tickInternal(minecraft, profiler);
@@ -249,12 +249,12 @@ public final class MusicDirector {
         boolean focused = minecraft.isWindowActive();
         float background = focused ? 1f : ConfigManager.get().unfocusedVolume();
         int ramp = focused == lastFocused ? VOLUME_RAMP_MS : FOCUS_RAMP_MS;
-        float volume = minecraft.options.getFinalSoundSourceVolume(SoundSource.MUSIC) * background;
+        float volume = Game.outputVolume(minecraft, SoundSource.MUSIC) * background;
         if (volume != lastVolume) {
             engine.music().setVolume(volume, ramp);
             lastVolume = volume;
         }
-        float ambientVolume = minecraft.options.getFinalSoundSourceVolume(SoundSource.AMBIENT) * background;
+        float ambientVolume = Game.outputVolume(minecraft, SoundSource.AMBIENT) * background;
         if (ambientVolume != lastAmbientVolume) {
             engine.ambient().setVolume(ambientVolume, ramp);
             lastAmbientVolume = ambientVolume;
@@ -276,7 +276,7 @@ public final class MusicDirector {
     }
 
     private static TrackDefinition.Context contextOf(Minecraft minecraft) {
-        if (minecraft.gui.screen() instanceof WinScreen) {
+        if (Game.screen(minecraft) instanceof WinScreen) {
             return TrackDefinition.Context.CREDITS;
         }
         return minecraft.level != null && minecraft.player != null ? TrackDefinition.Context.WORLD : TrackDefinition.Context.MENU;

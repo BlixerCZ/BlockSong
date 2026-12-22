@@ -1,6 +1,5 @@
 package dev.blocksong.gametest;
 
-import com.mojang.blaze3d.platform.Window;
 import dev.blocksong.audio.MusicEngine;
 import dev.blocksong.blocks.BlockScanner;
 import dev.blocksong.config.BlockSongConfig;
@@ -14,7 +13,6 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.WinScreen;
@@ -25,7 +23,6 @@ import net.minecraft.sounds.Musics;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.level.block.state.BlockState;
 
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -39,7 +36,11 @@ import java.util.stream.Collectors;
  * {@code src/gametest/resources/assets/blocksong_test/blocksong/tracks}:
  * track loading and error reporting, choosing a track by its condition, switching when the condition
  * changes, menu and credits music, advancements, volume handling, a sound engine reload, pausing for a jukebox, the volume in the background,
+ * weather, entities and boss bars,
  * block conditions, layers and ambient tracks, several songs with a delay between them, and stopping after leaving the world.
+ *
+ * <p>The other loader projects run this file too, with their own {@link TestVersion} and a stand-in for
+ * Fabric's gametest API.
  */
 @SuppressWarnings("UnstableApiUsage")
 public class BlockSongClientGameTest implements FabricClientGameTest {
@@ -67,7 +68,7 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
             MusicEngine.Stats stats = director.engine().music().stats();
             log("at noon: " + stats);
             check(stats.outputRunning() && stats.peak() > 0.01f, "music must be audible: " + stats);
-            check(context.computeOnClient(m -> m.getMusicManager().getCurrentMusicTranslationKey()) == null, "vanilla music must not play");
+            check(!context.computeOnClient(TestVersion::isVanillaMusicPlaying), "vanilla music must not play");
 
             MusicDirector.Performance perf = context.computeOnClient(m -> director.performance());
             log("performance: " + perf);
@@ -107,6 +108,7 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
             testJukebox(context, singleplayer);
             testWindowInBackground(context);
 
+            testEnvironment(context, singleplayer);
             testLayersAndAmbient(context, singleplayer);
             testBlocks(context, singleplayer);
             testSongsWithDelay(context, singleplayer);
@@ -149,7 +151,7 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
         stats = music.stats();
         log("credits: " + stats);
         check(stats.song().equals("blocksong_test:high") && stats.voices() == 1, "only the credits music may play: " + stats);
-        check(context.computeOnClient(m -> m.getMusicManager().getCurrentMusicTranslationKey()) == null, "vanilla music must not play");
+        check(!context.computeOnClient(TestVersion::isVanillaMusicPlaying), "vanilla music must not play");
 
         context.setScreen(TitleScreen::new);
         context.waitTicks(3);
@@ -170,7 +172,7 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
     /** Advancements arrive a moment after joining; a track that depends on them must not start by mistake. */
     private static void testAdvancementAfterRejoining(ClientGameTestContext context, TestWorldSave save) {
         Set<String> chosen = ConcurrentHashMap.newKeySet();
-        ClientTickEvents.END_CLIENT_TICK.register(m -> {
+        TestVersion.onClientTick(m -> {
             TrackDefinition track = MusicDirector.get().currentTrack();
             if (track != null) {
                 chosen.add(track.id());
@@ -200,16 +202,17 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
         check(stats.frozen() && stats.peak() == 0f && stats.voices() == 1, "the track must be paused, not stopped: " + stats);
         check(context.computeOnClient(m -> text(BlockSongDebug.status(m))).contains("a jukebox is playing nearby"), "/blocksong status must explain the silence");
 
-        // With no BlockSong track, vanilla music has to give way instead: a playing song fades out.
+        // With no BlockSong track, vanilla music has to give way instead: a playing song fades out (or just stops, in versions that cannot fade it).
         context.runOnClient(m -> TrackLibrary.get().onResourceManagerReload(ResourceManager.Empty.INSTANCE));
         context.waitTicks(10);
         check(!context.computeOnClient(m -> director.isActive()) && director.engine().music().stats().voices() == 0,
                 "a track that ends while paused must be freed: " + director.engine().music().stats());
-        context.runOnClient(m -> m.getMusicManager().startPlaying(Musics.GAME));
-        context.waitTicks(5);
-        check(context.computeOnClient(m -> m.getMusicManager().getCurrentMusicTranslationKey()) != null, "vanilla music must have started");
+        context.runOnClient(m -> {
+            m.getMusicManager().startPlaying(Musics.GAME);
+            check(TestVersion.isVanillaMusicPlaying(m), "vanilla music must have started");
+        });
         context.waitTicks(320);
-        check(context.computeOnClient(m -> m.getMusicManager().getCurrentMusicTranslationKey()) == null, "vanilla music must fade out next to a jukebox");
+        check(!context.computeOnClient(TestVersion::isVanillaMusicPlaying), "vanilla music must end next to a jukebox");
         check(context.computeOnClient(m -> director.isJukeboxPlaying()), "the jukebox must still be playing");
         context.runOnClient(m -> TrackLibrary.get().onResourceManagerReload(m.getResourceManager()));
         context.waitTicks(20);
@@ -230,6 +233,31 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
         stats = director.engine().music().stats();
         log("jukebox stopped: " + stats);
         check(!stats.frozen() && stats.peak() > 0.01f && stats.voices() == 1, "the music must resume after the jukebox: " + stats);
+    }
+
+    /** Conditions that read the game differently in each version: weather, entities and boss bars. */
+    private static void testEnvironment(ClientGameTestContext context, TestSingleplayerContext singleplayer) {
+        String nothing = "!raining && !rain_here && !snow_here && !entity_nearby('skeleton_horse', 16) && !boss_active";
+        checkTrue(context, nothing);
+        singleplayer.getServer().runCommand("weather rain");
+        singleplayer.getServer().runCommand("execute as @a at @s run summon skeleton_horse ~3 ~ ~ {NoAI:1b}");
+        singleplayer.getServer().runCommand("bossbar add blocksong:test \"Test\"");
+        singleplayer.getServer().runCommand("bossbar set blocksong:test players @a");
+        context.waitTicks(60); // rain starts slowly
+        checkTrue(context, "raining && rain_here && !snow_here && is_night");
+        checkTrue(context, "entity_nearby('skeleton_horse', 16) && entity_count('#undead', 16) == 1 && !entity_nearby('cow', 16)");
+        checkTrue(context, "boss_active && !boss_music");
+        checkTrue(context, "time == 18000 && in_biome('plains') && sky_visible && structures_known && !in_structure('#village')");
+        singleplayer.getServer().runCommand("weather clear");
+        singleplayer.getServer().runCommand("kill @e[type=skeleton_horse]");
+        singleplayer.getServer().runCommand("bossbar remove blocksong:test");
+        context.waitTicks(120);
+        checkTrue(context, nothing);
+    }
+
+    private static void checkTrue(ClientGameTestContext context, String expression) {
+        String eval = context.computeOnClient(m -> text(BlockSongDebug.eval(m, expression)));
+        check(eval.endsWith("= true"), "must be true, got: " + eval);
     }
 
     /** Layers change their volume without a restart; ambient tracks play over the music and pause with the game. */
@@ -421,16 +449,9 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
         });
     }
 
-    /** Sets the window's focus flag directly: the gametest API ignores the real focus events. */
     private static void setFocused(ClientGameTestContext context, boolean focused) {
         context.runOnClient(m -> {
-            try {
-                Field field = Window.class.getDeclaredField("focused");
-                field.setAccessible(true);
-                field.setBoolean(m.getWindow(), focused);
-            } catch (ReflectiveOperationException e) {
-                throw new AssertionError(e);
-            }
+            TestVersion.setWindowFocused(m, focused);
             check(m.isWindowActive() == focused, "could not simulate the window focus");
         });
     }

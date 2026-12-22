@@ -1,9 +1,0 @@
-{
-  "priority": 120,
-  "when": "block_nearby('end_portal_frame', 12)",
-  "layers": [
-    "blocksong:example/predragon",
-    {"sound": "blocksong:example/predragon_intense", "volume": "block_nearby('end_portal', 12)"}
-  ],
-  "volume_fade": 3
-}

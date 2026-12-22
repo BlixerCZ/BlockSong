@@ -1,11 +1,11 @@
 package dev.blocksong.music;
 
+import dev.blocksong.version.Game;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
@@ -67,7 +67,7 @@ public final class StructureTracker {
             return new Snapshot(true, Set.of(), Set.of());
         }
         StructureManager structures = level.structureManager();
-        Registry<Structure> registry = level.registryAccess().lookupOrThrow(Registries.STRUCTURE);
+        Registry<Structure> registry = Game.structures(level);
         Set<String> ids = new HashSet<>();
         Set<String> tags = new HashSet<>();
         for (Structure structure : structures.getAllStructuresAt(pos).keySet()) {

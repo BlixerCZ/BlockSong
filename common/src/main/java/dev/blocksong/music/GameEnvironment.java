@@ -6,6 +6,7 @@ import dev.blocksong.mixin.ClientAdvancementsAccessor;
 import dev.blocksong.script.expr.Environment;
 import dev.blocksong.script.expr.IdPattern;
 import dev.blocksong.script.expr.Variable;
+import dev.blocksong.version.Game;
 import net.minecraft.advancements.AdvancementHolder;
 import net.minecraft.advancements.AdvancementProgress;
 import net.minecraft.client.Minecraft;
@@ -83,12 +84,12 @@ public final class GameEnvironment implements Environment {
     @Override
     public boolean flag(Variable v) {
         return switch (v) {
-            case IS_DAY -> level.isBrightOutside();
-            case IS_NIGHT -> level.isDarkOutside();
+            case IS_DAY -> Game.isDay(level);
+            case IS_NIGHT -> Game.isNight(level);
             case RAINING -> level.isRaining();
             case THUNDERING -> level.isThundering();
-            case RAIN_HERE -> level.precipitationAt(feet) == Biome.Precipitation.RAIN;
-            case SNOW_HERE -> level.precipitationAt(feet) == Biome.Precipitation.SNOW;
+            case RAIN_HERE -> Game.precipitationAt(level, feet) == Biome.Precipitation.RAIN;
+            case SNOW_HERE -> Game.precipitationAt(level, feet) == Biome.Precipitation.SNOW;
             case SKY_VISIBLE -> level.canSeeSky(eyes);
             case UNDERWATER -> player.isUnderWater();
             case IN_LAVA -> player.isInLava();
@@ -105,7 +106,7 @@ public final class GameEnvironment implements Environment {
             case X -> player.getX();
             case Y -> player.getY();
             case Z -> player.getZ();
-            case TIME -> Math.floorMod(level.getDefaultClockTime(), 24000L);
+            case TIME -> Math.floorMod(Game.dayTime(level), 24000L);
             case SKY_LIGHT -> level.getBrightness(LightLayer.SKY, eyes);
             case BLOCK_LIGHT -> level.getBrightness(LightLayer.BLOCK, eyes);
             default -> throw new IllegalArgumentException(v + " is not a number");
@@ -161,11 +162,11 @@ public final class GameEnvironment implements Environment {
         double radiusSqr = radius * radius;
         if (type.tag()) {
             TagKey<EntityType<?>> tag = ENTITY_TAGS.computeIfAbsent(type, k -> TagKey.create(Registries.ENTITY_TYPE, id(k)));
-            return level.getEntities(player, box, e -> e.isAlive() && e.typeHolder().is(tag)
+            return level.getEntities(player, box, e -> e.isAlive() && Game.typeOf(e).is(tag)
                     && e.distanceToSqr(player) <= radiusSqr).size();
         }
         Identifier id = id(type);
-        return level.getEntities(player, box, e -> e.isAlive() && e.typeHolder().is(id)
+        return level.getEntities(player, box, e -> e.isAlive() && Game.typeOf(e).is(id)
                 && e.distanceToSqr(player) <= radiusSqr).size();
     }
 
@@ -236,7 +237,7 @@ public final class GameEnvironment implements Environment {
     }
 
     private Collection<LerpingBossEvent> bossEvents() {
-        return ((BossHealthOverlayAccessor) minecraft.gui.hud.getBossOverlay()).blocksong$getEvents().values();
+        return ((BossHealthOverlayAccessor) Game.bossOverlay(minecraft)).blocksong$getEvents().values();
     }
 
     private static Identifier id(IdPattern p) {

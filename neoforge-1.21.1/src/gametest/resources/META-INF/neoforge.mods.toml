@@ -1,0 +1,8 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "All-Rights-Reserved"
+
+[[mods]]
+modId = "blocksong_gametest"
+version = "1.0.0"
+displayName = "BlockSong Game Tests"

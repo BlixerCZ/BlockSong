@@ -1,4 +1,4 @@
-package dev.blocksong.mixin;
+package dev.blocksong.version.mixin;
 
 import dev.blocksong.music.MusicDirector;
 import net.minecraft.client.multiplayer.ClientLevel;

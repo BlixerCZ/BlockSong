@@ -2,6 +2,7 @@ package dev.blocksong.blocks;
 
 import dev.blocksong.script.expr.Expression;
 import dev.blocksong.script.expr.IdPattern;
+import dev.blocksong.version.Game;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -225,7 +226,7 @@ public final class BlockScanner {
             return;
         }
         for (Index index : indexes.values()) {
-            for (int y = level.getMinSectionY(); y <= level.getMaxSectionY(); y++) {
+            for (int y = Game.minSectionY(level); y <= Game.maxSectionY(level); y++) {
                 index.sections.remove(SectionPos.asLong(chunkX, y, chunkZ));
             }
             index.revision++;
@@ -242,7 +243,7 @@ public final class BlockScanner {
 
     private @Nullable LevelChunkSection section(long key) {
         int y = SectionPos.y(key);
-        if (level == null || y < level.getMinSectionY() || y > level.getMaxSectionY()) {
+        if (level == null || y < Game.minSectionY(level) || y > Game.maxSectionY(level)) {
             return null;
         }
         LevelChunk chunk = level.getChunkSource().getChunk(SectionPos.x(key), SectionPos.z(key), ChunkStatus.FULL, false);
@@ -253,8 +254,8 @@ public final class BlockScanner {
         if (!section.maybeHas(matches)) {
             return new SectionBits();
         }
-        if (section.getStates().bitsPerEntry() == 0) {
-            return SectionBits.full(); // a single block state everywhere
+        if (Game.isUniform(section)) {
+            return SectionBits.full();
         }
         SectionBits bits = new SectionBits();
         BlockState last = null;

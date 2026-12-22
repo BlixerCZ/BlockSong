@@ -22,6 +22,11 @@ public final class ConfigManager {
         return Services.PLATFORM.getConfigDir().resolve(BlockSong.MOD_ID + ".json");
     }
 
+    /** False until the game has started with BlockSong for the first time. */
+    public static boolean exists() {
+        return Files.exists(file());
+    }
+
     /** Reads the file, or creates it with the defaults. An invalid file is reported and left as it is. */
     public static void load() {
         Path file = file();

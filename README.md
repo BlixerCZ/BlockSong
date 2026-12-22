@@ -4,7 +4,7 @@ Dynamic music for Minecraft in the spirit of Terraria: what plays depends on the
 weather, time of day, location and nearby entities. Planned: user-defined rules (JSON in resource
 packs) and multi-layer tracks whose stems fade in and out with the environment.
 
-**Current state:** Fabric 26.2, client-only. Music is chosen by track files in resource packs (JSON with
+**Current state:** Fabric 26.2 and NeoForge 1.21.1 with the same features, client-only. Music is chosen by track files in resource packs (JSON with
 a small condition language, see [docs/SCRIPTING.md](docs/SCRIPTING.md)); when no track matches, vanilla
 music plays. Tracks can have layers whose volume follows the game, and ambient tracks play over the music. The menu and the credits can have their own tracks too. A built-in "BlockSong Examples" resource pack has rules for day, night, caves, the Deep Dark,
 the Warden and bosses, with synthesized test loops.
@@ -22,7 +22,8 @@ song ends or you walk away. This also holds back vanilla music.
 
 ## Requirements
 
-- **JDK 25.** Gradle itself must run on Java 25 for Minecraft 26.x. If no JDK 25 is installed, the
+- **JDK 25.** Gradle itself must run on Java 25 for Minecraft 26.x. The 1.21.1 version is compiled and run with
+  JDK 21, which Gradle finds or downloads by itself. If no JDK 25 is installed, the
   Minecraft Launcher's bundled runtime works:
   `%LOCALAPPDATA%\Packages\Microsoft.4297127D64EC6_8wekyb3d8bbwe\LocalCache\Local\runtime\java-runtime-epsilon\windows-x64\java-runtime-epsilon`
   (set it as `JAVA_HOME` before running `gradlew`).
@@ -32,10 +33,10 @@ song ends or you walk away. This also holds back vanilla music.
 
 | Command | What it does |
 | --- | --- |
-| `./gradlew build` | Builds `fabric/build/libs/blocksong-fabric-26.2-<version>.jar` |
-| `./gradlew :fabric:runClient` | Starts a dev client with the mod |
-| `./gradlew :common:test` | Unit tests of the script language and track parser |
-| `./gradlew :fabric:runClientGameTest` | Automated in-game test (creates a world, checks loading, track choice, switching, audio) |
+| `./gradlew build` | Builds `fabric/build/libs/blocksong-fabric-26.2-<version>.jar` and `neoforge-1.21.1/build/libs/blocksong-neoforge-1.21.1-<version>.jar` |
+| `./gradlew :fabric:runClient`, `:neoforge-1.21.1:runClient` | Starts a dev client with the mod |
+| `./gradlew test` | Unit tests of the script language, track parser and mixer, for both versions |
+| `./gradlew --parallel --continue :fabric:runClientGameTest :neoforge-1.21.1:runGametest` | Automated in-game test of both versions (creates a world, checks loading, track choice, switching, audio) |
 
 ## Project layout
 
@@ -51,10 +52,13 @@ common/        loader-independent code, compiled against plain vanilla Minecraft
   blocks/      BlockScanner (remembers where the blocks scripts ask about are)
   config/      player settings in config/blocksong.json
   debug/       output of the /blocksong command
-  mixin/       mixins into vanilla classes (MusicManager, SoundEngine, ClientLevel, LevelChunk) and accessors
+  mixin/       mixins that fit every Minecraft version
+  version/     everything that depends on the Minecraft version: Game (calls) and version/mixin
   platform/    Platform service interface implemented by each loader
   resources/resourcepacks/examples/   built-in example pack (tracks + .ogg loops)
 fabric/        Fabric entrypoint (tick, reload listener, built-in pack, /blocksong), client gametest
+neoforge-1.21.1/   NeoForge entrypoint, its own version/ package for Minecraft 1.21.1
+  src/gametest/    stand-in for Fabric's gametest API, so that the same in-game test runs here
 ```
 
 The loader projects compile `common`'s sources into their own jar, so each release jar is
@@ -80,16 +84,17 @@ player. A section is read once: its palette rules most of them out, the others a
 tick. Mixins into `LevelChunk` and `ClientLevel` report block changes and loaded chunks from then on. An
 answer is only counted again when the player has moved to another block or something relevant has changed.
 
-### Adding NeoForge later
+### Several Minecraft versions
 
-1. Add `neoforge/` with `id 'multiloader-loader'` and `id 'net.neoforged.moddev'` (see the template's
-   `neoforge/build.gradle`), and `include('neoforge')` in `settings.gradle`.
-2. Add `neoforge_version` and `neoforge_loader_version_range` to `gradle.properties` and to `expandProps`
-   in `multiloader-common.gradle`.
-3. Implement `Platform` for NeoForge, register it in `META-INF/services`, add `META-INF/neoforge.mods.toml`
-   that references `blocksong.mixins.json`, and mirror `BlockSongFabricClient`: call `BlockSongClient.init()`
-   and `BlockSongClient.tick()`, register `TrackLibrary` as a client reload listener, add the
-   `resourcepacks/examples` pack (AddPackFindersEvent) and the `/blocksong` client command.
+`common` is written for Minecraft 26.2. `neoforge-1.21.1` copies its sources (task `sharedJava`), renames
+what only has another name there (`Identifier` is `ResourceLocation`) and replaces the package
+`dev.blocksong.version` with its own. So a new feature is written once; only when it calls something that
+differs between the versions does it need a method in both `Game` classes. The unit tests and the in-game
+test are shared the same way, and the in-game test uses the finished NeoForge jar.
+
+To add a version or loader, copy `neoforge-1.21.1`, set the versions in its `gradle.properties`, and adapt
+`version/`, the entrypoint and `pack.mcmeta` of the examples. Data differs too: in 1.21.1, for example, the
+tag `#minecraft:dirt` contains grass blocks, in 26.2 it does not.
 
 ## Example audio
 

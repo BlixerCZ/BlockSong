@@ -1,14 +1,10 @@
 package dev.blocksong.music;
 
-import dev.blocksong.mixin.ClientLevelAccessor;
-import dev.blocksong.mixin.LevelEventHandlerAccessor;
+import dev.blocksong.version.Game;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.Sound;
 import net.minecraft.client.resources.sounds.SoundInstance;
-import net.minecraft.core.BlockPos;
 import net.minecraft.sounds.SoundSource;
-
-import java.util.Map;
 
 /**
  * Knows whether the player can hear a jukebox. Uses the sounds this client is really playing, so it
@@ -34,13 +30,11 @@ public final class JukeboxTracker {
 
     private static boolean isAudible(Minecraft minecraft, double rangeFraction) {
         if (minecraft.level == null || minecraft.player == null
-                || minecraft.options.getFinalSoundSourceVolume(SoundSource.RECORDS) <= 0f) {
+                || Game.outputVolume(minecraft, SoundSource.RECORDS) <= 0f) {
             return false;
         }
-        Map<BlockPos, SoundInstance> songs = ((LevelEventHandlerAccessor) ((ClientLevelAccessor) minecraft.level)
-                .blocksong$getLevelEventHandler()).blocksong$getPlayingJukeboxSongs();
-        // Songs stay in the map after they end, until the server says so: ask the sound engine.
-        for (SoundInstance song : songs.values()) {
+        // Songs stay in this list after they end, until the server says so: ask the sound engine.
+        for (SoundInstance song : Game.jukeboxSongs(minecraft, minecraft.level)) {
             Sound sound = song.getSound();
             if (sound == null || !minecraft.getSoundManager().isActive(song)) {
                 continue;

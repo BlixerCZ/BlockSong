@@ -26,5 +26,7 @@ includeBuild('build-logic')
 
 // Loader-independent code (audio engine, music logic, mixins into vanilla classes).
 include('common')
-// Loader-specific glue. Add 'neoforge' here later (see README).
+// Loader-specific glue.
 include('fabric')
+// Another Minecraft version: compiles the sources of :common itself (see README).
+include('neoforge-1.21.1')

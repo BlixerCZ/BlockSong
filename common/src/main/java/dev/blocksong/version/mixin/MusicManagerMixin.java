@@ -1,4 +1,4 @@
-package dev.blocksong.mixin;
+package dev.blocksong.version.mixin;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import dev.blocksong.music.MusicDirector;
