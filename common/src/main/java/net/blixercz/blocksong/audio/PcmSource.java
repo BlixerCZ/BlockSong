@@ -14,8 +14,12 @@ interface PcmSource extends AutoCloseable {
      */
     int read(float[] out, int frames);
 
-    /** Seeks back to the first frame. */
-    void rewind();
+    /**
+     * Goes to the given frame, which {@link #read} then starts with.
+     *
+     * @return the frame it is at now: the first one if seeking has failed
+     */
+    long seek(long frame);
 
     @Override
     void close();

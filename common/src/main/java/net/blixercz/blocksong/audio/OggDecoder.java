@@ -99,8 +99,12 @@ public final class OggDecoder implements PcmSource {
     }
 
     @Override
-    public void rewind() {
+    public long seek(long frame) {
+        if (frame > 0 && STBVorbis.stb_vorbis_seek(handle, (int) frame)) {
+            return frame;
+        }
         STBVorbis.stb_vorbis_seek_start(handle);
+        return 0;
     }
 
     @Override

@@ -71,7 +71,8 @@ self-contained. The structure follows the CC0 [MultiLoader-Template](https://git
 LWJGL), resampled to 48 kHz, gain-enveloped and summed in a software `Mixer`, and the result is streamed
 through a single OpenAL source in Minecraft's own context. Mixing in software keeps layers sample-aligned
 and gives gapless loops and smooth crossfades. A track with several songs or a `loop_delay` is one `Playback`
-that moves from song to song on the exact frame; `TrackPlayer` loads the next one 10 s ahead.
+that moves from song to song on the exact frame; `TrackPlayer` loads the next one 10 s ahead. A single song loops
+between its track's `LoopPoints`: the decoder seeks to the start point on the exact sample, only once per round.
 When the track changes, `TrackPlayer` first asks the audio thread to go on with the current song as part of
 the new track (`continueAs`) and only loads and crossfades if that track does not have it. Music and
 ambient sounds are two `Bus`es with their own volume and pause. If the sum gets too loud, a limiter turns it

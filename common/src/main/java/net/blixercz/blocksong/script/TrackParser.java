@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
+import net.blixercz.blocksong.audio.LoopPoints;
 import net.blixercz.blocksong.script.expr.Expression;
 import net.blixercz.blocksong.script.expr.ExpressionException;
 import net.blixercz.blocksong.script.expr.IdPattern;
@@ -28,6 +29,7 @@ import java.util.Set;
  *   "music": "blocksong:example/night",                  // or a list of alternatives: ["a:x", "a:y"]
  *                                                        // or "layers": [{"sound": "...", "volume": 0.8}]
  *   "loop_delay": [30, 90],                              // optional; seconds between songs, or a single number
+ *   "loop_start": 12500, "loop_end": 96000,              // optional; milliseconds, the part of the song that repeats
  *   "volume": 1.0, "fade_in": 2, "fade_out": 2,          // optional; volumes may be expressions: "is_night ? 1 : 0.2"
  *   "volume_fade": 2,                                    // optional; how slowly such volumes change
  *   "restart": true,                                     // optional; don't go on with a song that is already playing
@@ -39,7 +41,7 @@ public final class TrackParser {
     public static final float DEFAULT_FADE_SECONDS = 2f;
     private static final float MAX_FADE_SECONDS = 60f;
     private static final float MAX_DELAY_SECONDS = 3600f;
-    private static final Set<String> FIELDS = Set.of("type", "context", "priority", "when", "music", "layers", "loop_delay", "volume", "volume_fade", "fade_in", "fade_out", "restart", "enabled");
+    private static final Set<String> FIELDS = Set.of("type", "context", "priority", "when", "music", "layers", "loop_delay", "loop_start", "loop_end", "volume", "volume_fade", "fade_in", "fade_out", "restart", "enabled");
     private static final Set<String> LAYER_FIELDS = Set.of("sound", "volume");
 
     private TrackParser() {
@@ -70,6 +72,7 @@ public final class TrackParser {
         Expression when = condition(obj, context);
         List<TrackDefinition.Song> songs = songs(obj, context);
         TrackDefinition.Delay loopDelay = loopDelay(obj);
+        LoopPoints loopPoints = loopPoints(obj);
         Volume volume = volume(obj, "volume", context);
         float volumeFade = obj.has("volume_fade") ? range(obj, "volume_fade", 0, MAX_FADE_SECONDS) : DEFAULT_FADE_SECONDS;
         float fadeIn = obj.has("fade_in") ? range(obj, "fade_in", 0, MAX_FADE_SECONDS) : DEFAULT_FADE_SECONDS;
@@ -78,7 +81,13 @@ public final class TrackParser {
         if (restart && type != TrackDefinition.Type.MUSIC) {
             throw new TrackParseException("\"restart\" only works for music: ambient tracks always start from the beginning");
         }
-        return new TrackDefinition(id, source, type, context, priority, when, songs, loopDelay, volume, volumeFade, fadeIn, fadeOut, restart);
+        TrackDefinition track = new TrackDefinition(id, source, type, context, priority, when, songs, loopDelay, loopPoints, volume,
+                volumeFade, fadeIn, fadeOut, restart);
+        if (!loopPoints.equals(LoopPoints.WHOLE_SONG) && !track.isGaplessLoop()) {
+            throw new TrackParseException("\"loop_start\" and \"loop_end\" only work if the track repeats one song without a pause: "
+                    + "use a single song (or \"layers\") and no \"loop_delay\"");
+        }
+        return track;
     }
 
     private static TrackDefinition.Type type(JsonObject obj) throws TrackParseException {
@@ -249,6 +258,26 @@ public final class TrackParser {
             throw new TrackParseException("\"loop_delay\": the shortest delay must come first, e.g. [30, 90]");
         }
         return new TrackDefinition.Delay(min, max);
+    }
+
+    private static LoopPoints loopPoints(JsonObject obj) throws TrackParseException {
+        double start = obj.has("loop_start") ? milliseconds(obj, "loop_start") : LoopPoints.WHOLE_SONG.startMs();
+        double end = obj.has("loop_end") ? milliseconds(obj, "loop_end") : LoopPoints.WHOLE_SONG.endMs();
+        if (end - start < LoopPoints.MIN_LENGTH_MS) {
+            throw new TrackParseException("\"loop_end\" must be at least " + (int) LoopPoints.MIN_LENGTH_MS + " ms after "
+                    + (obj.has("loop_start") ? "\"loop_start\"" : "the beginning of the song"));
+        }
+        return new LoopPoints(start, end);
+    }
+
+    private static double milliseconds(JsonObject obj, String key) throws TrackParseException {
+        if (obj.get(key) instanceof JsonPrimitive p && p.isNumber()) {
+            double d = p.getAsDouble();
+            if (d >= 0 && Double.isFinite(d)) {
+                return d;
+            }
+        }
+        throw new TrackParseException("\"" + key + "\" must be a number of milliseconds from the beginning of the song, 0 or more");
     }
 
     private static float delaySeconds(JsonElement el) throws TrackParseException {

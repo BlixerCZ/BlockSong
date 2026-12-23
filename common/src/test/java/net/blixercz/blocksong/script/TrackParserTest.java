@@ -1,5 +1,6 @@
 package net.blixercz.blocksong.script;
 
+import net.blixercz.blocksong.audio.LoopPoints;
 import net.blixercz.blocksong.script.expr.FakeEnv;
 import net.blixercz.blocksong.script.expr.Variable;
 import org.junit.jupiter.api.Test;
@@ -170,6 +171,28 @@ class TrackParserTest {
         assertTrue(parse("{\"when\": \"true\", \"music\": \"a:x\", \"restart\": true}").restart());
         assertTrue(errorOf("{\"when\": \"true\", \"music\": \"a:x\", \"restart\": 1}").contains("true or false"));
         assertTrue(errorOf("{\"type\": \"ambient\", \"when\": \"true\", \"music\": \"a:x\", \"restart\": true}").contains("only works for music"));
+    }
+
+    @Test
+    void loopPoints() throws Exception {
+        String json = "{\"when\": \"true\", \"music\": \"a:x\"%s}";
+        TrackDefinition whole = parse(json.formatted(""));
+        assertEquals(LoopPoints.WHOLE_SONG, whole.loop());
+        TrackDefinition points = parse(json.formatted(", \"loop_start\": 12500, \"loop_end\": 96000.5"));
+        assertEquals(new LoopPoints(12500, 96000.5), points.loop());
+        assertEquals(new LoopPoints(300, Double.POSITIVE_INFINITY), parse(json.formatted(", \"loop_start\": 300")).loop());
+        assertEquals(new LoopPoints(0, 300), parse(json.formatted(", \"loop_end\": 300")).loop());
+        assertEquals(new LoopPoints(300, 400), parse("{\"when\": \"true\", \"layers\": [\"a:x\", \"a:y\"], \"loop_start\": 300, \"loop_end\": 400}").loop());
+        assertTrue(whole.sameTrack(points), "a reload with other loop points keeps the music playing");
+        assertNull(parse(json.formatted(", \"loop_delay\": 5")).loop());
+
+        for (String value : List.of("-1", "\"5\"", "true", "[1, 2]", "1e999")) {
+            assertTrue(errorOf(json.formatted(", \"loop_start\": " + value)).contains("\"loop_start\" must be a number of milliseconds"), value);
+        }
+        assertTrue(errorOf(json.formatted(", \"loop_start\": 5000, \"loop_end\": 5050")).contains("at least 100 ms after \"loop_start\""));
+        assertTrue(errorOf(json.formatted(", \"loop_end\": 0")).contains("after the beginning of the song"));
+        assertTrue(errorOf(json.formatted(", \"loop_start\": 5, \"loop_delay\": 5")).contains("no \"loop_delay\""));
+        assertTrue(errorOf("{\"when\": \"true\", \"music\": [\"a:x\", \"a:y\"], \"loop_end\": 5000}").contains("a single song"));
     }
 
     @Test

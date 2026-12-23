@@ -50,7 +50,7 @@ public final class MusicEngine {
     }
 
     /** One stream to play: the encoded Ogg Vorbis file and the index of its layer within the song. */
-    public record Stream(String name, byte[] oggData, int layer, boolean loop) {
+    public record Stream(String name, byte[] oggData, int layer) {
     }
 
     /**
@@ -96,7 +96,7 @@ public final class MusicEngine {
         List<Voice> voices = new ArrayList<>(streams.size());
         for (Stream s : streams) {
             try {
-                voices.add(new Voice(OggDecoder.open(s.oggData()), s.loop(), SAMPLE_RATE, s.layer()));
+                voices.add(new Voice(OggDecoder.open(s.oggData()), SAMPLE_RATE, s.layer()));
             } catch (IOException e) {
                 BlockSong.LOGGER.error("Cannot play {}: {}", s.name(), e.getMessage());
             }
@@ -117,20 +117,21 @@ public final class MusicEngine {
 
         /**
          * Starts the prepared song's streams together, sample-aligned, under {@code key}, fading in over
-         * {@code fadeInMs}. When a {@code cycling} playback's streams end, it stays and goes on with the song
-         * from {@link #queueNext}; its streams must not loop. If {@code replaces} is not null, that playback
-         * fades out over {@code fadeOutMs} starting on the very same frame, so a crossfade has no gap.
+         * {@code fadeInMs}. If {@code replaces} is not null, that playback fades out over {@code fadeOutMs}
+         * starting on the very same frame, so a crossfade has no gap.
          *
          * @param levels volumes, {@code levels[song][layer]}, for every song that may play under this key
+         * @param loop   the part of the song that repeats, or null for a cycling playback: when its streams end,
+         *               it stays and goes on with the song from {@link #queueNext}
          */
-        public void play(Object key, Prepared prepared, float[][] levels, int fadeInMs, boolean cycling,
+        public void play(Object key, Prepared prepared, float[][] levels, int fadeInMs, @Nullable LoopPoints loop,
                          @Nullable Object replaces, int fadeOutMs) {
             Playback.Song song = prepared.take();
             commands.add(() -> {
                 if (replaces != null) {
                     bus.stop(replaces, mixer.msToFrames(fadeOutMs));
                 }
-                bus.play(key, new Playback(song, levels, mixer.msToFrames(fadeInMs), cycling));
+                bus.play(key, new Playback(song, levels, mixer.msToFrames(fadeInMs), loop));
             });
         }
 
@@ -143,12 +144,17 @@ public final class MusicEngine {
          * @param songs   the index in the other track for each song of the current one, or -1; null if both
          *                have the same songs, which also keeps the song queued next
          * @param levels  volumes for the songs of the other track, reached as in {@link #setLevels}
-         * @param cycling as in {@link #play}, for the other track; otherwise the song loops from now on
+         * @param loop    as in {@link #play}, for the other track
          */
-        public CompletableFuture<Integer> continueAs(Object key, int @Nullable [] songs, float[][] levels, int rampMs, boolean cycling) {
+        public CompletableFuture<Integer> continueAs(Object key, int @Nullable [] songs, float[][] levels, int rampMs, @Nullable LoopPoints loop) {
             CompletableFuture<Integer> answer = new CompletableFuture<>();
-            commands.add(() -> answer.complete(bus.continueAs(key, songs, levels, mixer.msToFrames(rampMs), cycling)));
+            commands.add(() -> answer.complete(bus.continueAs(key, songs, levels, mixer.msToFrames(rampMs), loop)));
             return answer;
+        }
+
+        /** Changes the part of the song that repeats, without interrupting it. Not for cycling playbacks. */
+        public void setLoop(Object key, LoopPoints points) {
+            commands.add(() -> bus.setLoop(key, points));
         }
 
         /**

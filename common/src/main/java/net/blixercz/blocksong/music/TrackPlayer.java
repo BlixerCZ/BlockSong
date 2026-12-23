@@ -99,7 +99,7 @@ final class TrackPlayer {
         boolean sameSongs = playing.sounds().equals(track.sounds());
         float[][] newLevels = computeLevels(track, env);
         continuing = new Continuation(track, newLevels,
-                channel.continueAs(playback, sameSongs ? null : songs, newLevels, millis(track.volumeFade()), !track.isGaplessLoop()));
+                channel.continueAs(playback, sameSongs ? null : songs, newLevels, millis(track.volumeFade()), track.loop()));
         return true;
     }
 
@@ -120,7 +120,7 @@ final class TrackPlayer {
         if (!done.track().sameTrack(track)) {
             begin(minecraft, env.get()); // the choice has changed again meanwhile
         } else if (song >= 0) {
-            playing = track;
+            adopt(track);
         } else {
             loading = loader.load(minecraft, track);
         }
@@ -136,9 +136,16 @@ final class TrackPlayer {
     /** Takes over a new definition of the current track that plays the same audio, e.g. after a reload. */
     void refresh(TrackDefinition sameTrack) {
         if (loading == null && continuing == null && playing != null) {
-            playing = sameTrack;
+            adopt(sameTrack);
         }
         track = sameTrack;
+    }
+
+    private void adopt(TrackDefinition sameTrack) {
+        if (!sameTrack.loopPoints().equals(playing.loopPoints())) {
+            channel.setLoop(playback, sameTrack.loopPoints());
+        }
+        playing = sameTrack;
     }
 
     /**
@@ -170,7 +177,7 @@ final class TrackPlayer {
         requestedCycle = -1;
         Object newPlayback = new Object();
         levels = computeLevels(track, track.hasDynamicVolume() ? env.get() : null);
-        channel.play(newPlayback, song, levels, millis(track.fadeIn()), !track.isGaplessLoop(), playback, fadeOutMs());
+        channel.play(newPlayback, song, levels, millis(track.fadeIn()), track.loop(), playback, fadeOutMs());
         playback = newPlayback;
         playing = track;
         BlockSong.LOGGER.debug("Now playing {} (priority {}, from {})", playing.id(), playing.priority(), playing.source());

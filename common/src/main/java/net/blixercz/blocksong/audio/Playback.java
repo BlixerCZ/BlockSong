@@ -1,5 +1,6 @@
 package net.blixercz.blocksong.audio;
 
+import net.blixercz.blocksong.BlockSong;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -7,8 +8,9 @@ import java.util.Iterator;
 import java.util.List;
 
 /**
- * One playing track: its layers as sample-aligned {@link Voice}s. A cycling playback goes on with the
- * song given to {@link #queueNext} when the current one ends, after a silent gap counted in frames.
+ * One playing track: its layers as sample-aligned {@link Voice}s. It either loops its only song, or it is
+ * cycling: then it goes on with the song given to {@link #queueNext} when the current one ends, after a silent
+ * gap counted in frames.
  * Owned by the audio thread.
  */
 final class Playback implements AutoCloseable {
@@ -19,7 +21,7 @@ final class Playback implements AutoCloseable {
         }
     }
 
-    private boolean cycling;
+    private @Nullable LoopPoints loop; // null when cycling
     private final List<Voice> voices = new ArrayList<>();
     private float[][] levels;
     private int songIndex;
@@ -31,10 +33,13 @@ final class Playback implements AutoCloseable {
     private @Nullable Song next;
     private long nextGap;
 
-    /** @param levels volumes by song and layer, see {@link #setLevels} */
-    Playback(Song first, float[][] levels, int fadeInFrames, boolean cycling) {
+    /**
+     * @param levels volumes by song and layer, see {@link #setLevels}
+     * @param loop   the part of the song that repeats, or null for a cycling playback
+     */
+    Playback(Song first, float[][] levels, int fadeInFrames, @Nullable LoopPoints loop) {
         this.levels = levels;
-        this.cycling = cycling;
+        this.loop = loop;
         start(first, fadeInFrames);
     }
 
@@ -48,6 +53,31 @@ final class Playback implements AutoCloseable {
         }
         songName = song.name();
         silentFrames = 0;
+        applyLoop();
+    }
+
+    /** Changes the part of the song that repeats, while it is playing. Does nothing to a cycling playback. */
+    void setLoop(LoopPoints points) {
+        if (loop != null && !stopping) {
+            loop = points;
+            applyLoop();
+        }
+    }
+
+    /** All layers get the same points, also if only some of them are too short, so that they stay in sync. */
+    private void applyLoop() {
+        LoopPoints points = loop;
+        if (points != null) {
+            double songMs = voices.stream().mapToDouble(Voice::lengthMs).min().orElse(Double.POSITIVE_INFINITY);
+            points = points.within(songMs);
+            if (!points.equals(loop)) {
+                BlockSong.LOGGER.warn("{} is only {} ms long, so {} is ignored", songName, (long) songMs,
+                        points.startMs() == loop.startMs() ? "loop_end" : "loop_start with loop_end");
+            }
+        }
+        for (Voice voice : voices) {
+            voice.setLoop(points);
+        }
     }
 
     /**
@@ -67,10 +97,11 @@ final class Playback implements AutoCloseable {
      *
      * @param songs   the index in the other track for each song of this one, or -1; null if they have the same songs
      * @param levels  volumes of the other track, reached as in {@link #setLevels}
-     * @param cycling false if the current song is the only one from now on and loops
+     * @param loop    the part of the current song that repeats from now on, or null for a cycling playback
      * @return the index of the current song in the other track, or -1 if it isn't there; then nothing changes
      */
-    int continueAs(int @Nullable [] songs, float[][] levels, int frames, boolean cycling) {
+    int continueAs(int @Nullable [] songs, float[][] levels, int frames, @Nullable LoopPoints loop) {
+        boolean cycling = loop == null;
         int index = songs == null ? songIndex : songs[songIndex];
         boolean possible = voices.isEmpty()
                 ? songs == null && cycling
@@ -82,15 +113,15 @@ final class Playback implements AutoCloseable {
             dropNext(); // chosen by the old track
         }
         songIndex = index;
-        this.cycling = cycling;
-        voices.forEach(v -> v.setLoop(!cycling));
+        this.loop = loop;
+        applyLoop();
         setLevels(levels, frames);
         return index;
     }
 
     /** Sets the song to play after the current one, {@code gapFrames} after it ends (at once if that has passed). */
     void queueNext(Song song, long gapFrames) {
-        if (stopping || !cycling) {
+        if (stopping || loop != null) {
             song.close();
             return;
         }
@@ -115,7 +146,7 @@ final class Playback implements AutoCloseable {
     }
 
     boolean isFinished() {
-        return voices.isEmpty() && (stopping || !cycling);
+        return voices.isEmpty() && (stopping || loop != null);
     }
 
     /** How many songs have started after the first one. */
@@ -125,7 +156,7 @@ final class Playback implements AutoCloseable {
 
     /** True if the current song ends within {@code frames} (or has ended) and nothing is queued after it. */
     boolean needsNext(long frames) {
-        if (!cycling || stopping || next != null) {
+        if (loop != null || stopping || next != null) {
             return false;
         }
         for (Voice v : voices) {

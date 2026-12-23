@@ -112,6 +112,7 @@ dependencies {
     testCompileOnly("org.jspecify:jspecify:${jspecify_version}")
     testRuntimeOnly('org.junit.platform:junit-platform-launcher')
     testRuntimeOnly("com.google.code.gson:gson:${gson_version}")
+    testRuntimeOnly("org.slf4j:slf4j-api:${slf4j_version}")
 }
 
 tasks.named('test', Test) {

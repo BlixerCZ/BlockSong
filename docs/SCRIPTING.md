@@ -49,6 +49,7 @@ my_music_pack/
 | `music` | one of | Sound id to play, or a list of [alternative songs](#several-songs-and-pauses). |
 | `layers` | one of | Several sounds that play together, in sync: `["a:x", {"sound": "a:y", "volume": 0.5}]`. All of them should have the same length. See [Layers](#layers). |
 | `loop_delay` | no | Seconds of silence before the music plays again: a number, or a range like `[30, 90]` to pick from at random. `0`–`3600`, default `0` (a gapless loop). |
+| `loop_start` / `loop_end` | no | Milliseconds from the beginning of the song: the part that repeats, for example without the intro. See [Loop points](#loop-points). |
 | `priority` | no | Whole number, default `0`. Higher wins. |
 | `volume` | no | `0`–`1`, default `1`. May be an [expression](#layers) that follows the game. |
 | `volume_fade` | no | Seconds a volume expression takes to go from 0 to 1 or back, default `2`. Smaller changes are quicker. |
@@ -75,6 +76,31 @@ my_music_pack/
   track is replaced, the new one starts at once, without waiting for the delay.
 - The delay stands still while a jukebox pauses the music.
 - During the silence `/blocksong status` shows how long it takes until the next song.
+
+### Loop points
+
+```json
+{
+  "when": "in_dimension('the_nether')",
+  "music": "mymusic:nether",
+  "loop_start": 12500,
+  "loop_end": 96000
+}
+```
+
+- The song starts from its beginning. At `loop_end` it goes on from `loop_start`, without a gap, again and again.
+  Here the first 12.5 seconds are an intro that plays only once.
+- Both are **milliseconds** from the beginning of the song (unlike the other times, which are in seconds) and
+  both are optional: without `loop_start` it goes back to the beginning, without `loop_end` it plays to the end.
+- They belong to the track, not to the sound file: another track may loop the same song differently or as a whole.
+  If the song [plays on](#switching) in such a track, that track's loop points apply from then on.
+- They only work for a song that repeats without a pause: a single song or `layers` (the same points for all
+  of them), without `loop_delay`.
+- The jump is not blended. Choose two places where the music sounds the same, for example the same beat of a
+  bar. If you hear a click, move one of the points a little; fractions like `12500.25` work too.
+- **F3+T** applies new points to the song that is playing. If it is already past the new `loop_end`, it
+  first plays to its end.
+- The loop must be at least 100 ms long. A point beyond the end of the song is ignored, with a warning in the game's log.
 
 ### Layers
 

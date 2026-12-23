@@ -21,8 +21,9 @@ dependencies {
     testImplementation(platform("org.junit:junit-bom:${junit_version}"))
     testImplementation('org.junit.jupiter:junit-jupiter')
     testRuntimeOnly('org.junit.platform:junit-platform-launcher')
-    // Minecraft ships Gson at runtime; plain unit tests need it explicitly (same version as Minecraft).
+    // Minecraft ships Gson and SLF4J at runtime; plain unit tests need them explicitly (same versions as Minecraft).
     testRuntimeOnly("com.google.code.gson:gson:${gson_version}")
+    testRuntimeOnly("org.slf4j:slf4j-api:${slf4j_version}")
 }
 
 tasks.named('test', Test) {

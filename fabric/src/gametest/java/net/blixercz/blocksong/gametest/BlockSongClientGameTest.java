@@ -1,6 +1,7 @@
 package net.blixercz.blocksong.gametest;
 
 import net.blixercz.blocksong.audio.MusicEngine;
+import net.blixercz.blocksong.audio.OggDecoder;
 import net.blixercz.blocksong.blocks.BlockScanner;
 import net.blixercz.blocksong.config.BlockSongConfig;
 import net.blixercz.blocksong.config.ConfigManager;
@@ -18,14 +19,23 @@ import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.WinScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.sounds.Musics;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.level.block.state.BlockState;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
@@ -113,6 +123,9 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
             testBlocks(context, singleplayer);
             testSongsWithDelay(context, singleplayer);
             testSharedSongs(context, singleplayer);
+            testSeeking(context, "blocksong", "sounds/example/day.ogg");
+            testSeeking(context, "blocksong_test", "sounds/intro.ogg");
+            testLoopPoints(context, singleplayer);
 
             context.takeScreenshot("blocksong-in-world");
         }
@@ -467,6 +480,97 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
         log("after sharing songs: " + stats);
         check(stats.voices() == 1 && stats.underruns() == 0 && stats.peak() > 0.01f, "exactly one song must be left: " + stats);
         singleplayer.getServer().runCommand("execute as @a at @s run setblock ~ ~-1 ~ grass_block");
+    }
+
+    /** Loops jump to a point in the middle of a file; the audio there must be the same as when played from the start. */
+    private static void testSeeking(ClientGameTestContext context, String namespace, String file) {
+        String result = context.computeOnClient(m -> {
+            try (InputStream in = m.getResourceManager().getResource(Identifier.fromNamespaceAndPath(namespace, file)).orElseThrow().open();
+                 OggDecoder decoder = OggDecoder.open(in.readAllBytes())) {
+                int length = (int) decoder.lengthFrames();
+                float[] all = new float[2 * length];
+                float[] part = new float[2 * 1000];
+                for (int position = 0; position < length; ) {
+                    int read = decoder.read(part, 1000);
+                    check(read > 0, file + " must have " + length + " frames, but ends after " + position);
+                    System.arraycopy(part, 0, all, 2 * position, 2 * read);
+                    position += read;
+                }
+                float worst = 0f;
+                long nanos = 0;
+                int seeks = 0;
+                for (int target = 0; target < length - 1; target += seeks < 5 ? 1 : 7919, seeks++) {
+                    long start = System.nanoTime();
+                    long reached = decoder.seek(target);
+                    int read = decoder.read(part, 1000);
+                    nanos = Math.max(nanos, System.nanoTime() - start);
+                    check(reached == target && read == Math.min(1000, length - target), file + ": seeking to " + target + " led to " + reached + ", read " + read);
+                    for (int i = 0; i < 2 * read; i++) {
+                        worst = Math.max(worst, Math.abs(part[i] - all[2 * target + i]));
+                    }
+                }
+                check(worst < 1e-4f, file + ": the audio after seeking differs by " + worst);
+                return file + ": " + seeks + " seeks, difference " + worst + ", slowest " + nanos / 1000 + " us";
+            } catch (IOException e) {
+                throw new AssertionError(e);
+            }
+        });
+        log(result);
+    }
+
+    /** The test song has 1 s each of a medium, a quiet and a loud tone and of silence, so the level tells what is playing. */
+    private static void testLoopPoints(ClientGameTestContext context, TestSingleplayerContext singleplayer) {
+        standOn(context, singleplayer, "gold_block", "blocksong_test:loop_points");
+        context.waitTicks(20); // until the intro is over
+        MusicDirector.LoadInfo load = lastLoad(context);
+        float[] quiet = levels(context, 80);
+        check(quiet[0] > 0.005f && quiet[1] < 1.3f * quiet[0], "only the quiet part between the loop points may be heard: " + Arrays.toString(quiet));
+
+        // The same song in a track without loop points: plays on, now all of it.
+        standOn(context, singleplayer, "netherite_block", "blocksong_test:no_loop_points");
+        float[] whole = levels(context, 100);
+        check(whole[0] < 0.1f * quiet[0] && whole[1] > 4f * quiet[1], "the whole song must be heard: " + Arrays.toString(whole));
+
+        // That track gets loop points from a reload, as when its author changes the file and presses F3+T.
+        String changed = """
+                {"priority": 10010, "when": "standing_on('netherite_block')", "music": "blocksong_test:intro", "loop_start": 2000, "loop_end": 3000}""";
+        context.runOnClient(m -> TrackLibrary.get().onResourceManagerReload(
+                withFile(m.getResourceManager(), "blocksong/tracks/no_loop_points.json", changed)));
+        context.waitTicks(80);
+        float[] loud = levels(context, 80);
+        check(loud[0] > 4f * quiet[1] && loud[1] < 1.3f * loud[0], "only the loud part may be heard after the reload: " + Arrays.toString(loud));
+        MusicEngine.Stats stats = MusicDirector.get().engine().music().stats();
+        log("loop points: quiet " + Arrays.toString(quiet) + ", whole " + Arrays.toString(whole) + ", loud " + Arrays.toString(loud) + ", " + stats);
+        check(lastLoad(context) == load && stats.voices() == 1 && stats.underruns() == 0, "the song must not have been interrupted: " + stats);
+
+        context.runOnClient(m -> TrackLibrary.get().onResourceManagerReload(m.getResourceManager()));
+        singleplayer.getServer().runCommand("execute as @a at @s run setblock ~ ~-1 ~ grass_block");
+    }
+
+    /** The lowest and the highest level of the music during the next ticks. */
+    private static float[] levels(ClientGameTestContext context, int ticks) {
+        float[] range = {Float.MAX_VALUE, 0f};
+        for (int tick = 0; tick < ticks; tick++) {
+            float peak = MusicDirector.get().engine().music().stats().peak();
+            range[0] = Math.min(range[0], peak);
+            range[1] = Math.max(range[1], peak);
+            context.waitTick();
+        }
+        return range;
+    }
+
+    /** The resource packs with other content in one track file of the test. */
+    private static ResourceManager withFile(ResourceManager resources, String path, String content) {
+        return (ResourceManager) Proxy.newProxyInstance(ResourceManager.class.getClassLoader(), new Class<?>[]{ResourceManager.class}, (proxy, method, args) -> {
+            if (method.getName().equals("listResources")) {
+                Map<Identifier, Resource> files = new HashMap<>(resources.listResources((String) args[0], id -> id.getPath().endsWith(".json")));
+                Resource old = files.get(Identifier.fromNamespaceAndPath("blocksong_test", path));
+                files.put(Identifier.fromNamespaceAndPath("blocksong_test", path),
+                        new Resource(old.source(), () -> new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8))));
+                return files;
+            }
+            return method.invoke(resources, args);
+        });
     }
 
     private static void standOn(ClientGameTestContext context, TestSingleplayerContext singleplayer, String block, String track) {

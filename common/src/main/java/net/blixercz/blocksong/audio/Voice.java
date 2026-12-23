@@ -1,5 +1,7 @@
 package net.blixercz.blocksong.audio;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * One playing audio stream: source, resampling to the mixer rate, looping, a fade envelope and the volume
  * of its layer.
@@ -10,11 +12,13 @@ final class Voice implements AutoCloseable {
 
     private final PcmSource source;
     private boolean loop;
+    private long loopStart; // frames of the source
+    private long loopEnd;
     private final double step;
     private final float[] block = new float[BLOCK_FRAMES * 2];
     private int blockFrames;
     private int blockPos;
-    private long framesRead; // from the source, since its start
+    private long framesRead; // position in the source, at the end of the block
     private boolean exhausted;
 
     // Linear interpolation between frame "a" and frame "b".
@@ -33,10 +37,9 @@ final class Voice implements AutoCloseable {
     private int trailingFrames = 2;
 
     /** @param layer index of the layer it belongs to within its song */
-    Voice(PcmSource source, boolean loop, int outputRate, int layer) {
+    Voice(PcmSource source, int outputRate, int layer) {
         this.layer = layer;
         this.source = source;
-        this.loop = loop;
         this.step = (double) source.sampleRate() / outputRate;
     }
 
@@ -56,13 +59,34 @@ final class Voice implements AutoCloseable {
         return layer;
     }
 
-    /** Changes whether the source starts again at its end, while it is playing. */
-    void setLoop(boolean loop) {
-        this.loop = loop;
-        if (loop) { // it may just have reached the end
-            exhausted = false;
-            trailingFrames = 2;
+    /**
+     * Makes the source repeat between two points, or play to its end if {@code points} is null. May change while
+     * it is playing: if it is behind the end point already, it plays to its end before it goes to the start point.
+     */
+    void setLoop(@Nullable LoopPoints points) {
+        loop = points != null;
+        if (points == null) {
+            return;
         }
+        loopStart = frameAt(points.startMs());
+        loopEnd = frameAt(points.endMs());
+        long position = framesRead - (blockFrames - blockPos);
+        if (position <= loopEnd && framesRead > loopEnd) { // the block reaches beyond the end point
+            blockFrames -= (int) (framesRead - loopEnd);
+            framesRead = source.seek(loopEnd);
+        }
+        exhausted = false; // it may just have reached the end
+        trailingFrames = 2;
+    }
+
+    private long frameAt(double millis) {
+        return Math.round(millis * source.sampleRate() / 1000.0);
+    }
+
+    /** Length of the source in milliseconds, infinite if unknown. */
+    double lengthMs() {
+        long frames = source.lengthFrames();
+        return frames > 0 ? frames * 1000.0 / source.sampleRate() : Double.POSITIVE_INFINITY;
     }
 
     /** Moves the layer's volume to {@code target}; the full range 0..1 takes {@code frames}. */
@@ -142,12 +166,12 @@ final class Voice implements AutoCloseable {
             return false;
         }
         blockPos = 0;
-        blockFrames = source.read(block, BLOCK_FRAMES);
+        int wanted = loop && framesRead <= loopEnd ? (int) Math.min(BLOCK_FRAMES, loopEnd - framesRead) : BLOCK_FRAMES;
+        blockFrames = wanted > 0 ? source.read(block, wanted) : 0;
         if (blockFrames == 0 && loop) {
-            // Gapless loop: continue in the same output buffer from the first frame.
-            source.rewind();
-            framesRead = 0;
-            blockFrames = source.read(block, BLOCK_FRAMES);
+            // Gapless loop: continue in the same output buffer from the start point.
+            framesRead = source.seek(loopStart);
+            blockFrames = source.read(block, (int) Math.min(BLOCK_FRAMES, loopEnd - framesRead));
         }
         framesRead += blockFrames;
         if (blockFrames == 0) {

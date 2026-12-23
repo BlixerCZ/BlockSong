@@ -130,7 +130,7 @@ final class SongLoader {
             byte[] data = readSound(resources, layers.get(i));
             if (data != null) {
                 bytes += data.length;
-                streams.add(new MusicEngine.Stream(layers.get(i).sound(), data, i, track.isGaplessLoop()));
+                streams.add(new MusicEngine.Stream(layers.get(i).sound(), data, i));
             }
         }
         MusicEngine.Prepared prepared = MusicEngine.prepare(songIndex, streams);

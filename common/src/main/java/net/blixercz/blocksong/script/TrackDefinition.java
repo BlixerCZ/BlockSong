@@ -1,5 +1,6 @@
 package net.blixercz.blocksong.script;
 
+import net.blixercz.blocksong.audio.LoopPoints;
 import net.blixercz.blocksong.script.expr.Expression;
 
 import org.jspecify.annotations.Nullable;
@@ -18,6 +19,7 @@ import java.util.Locale;
  * @param when       condition for playing this track; always true outside of {@link Context#WORLD}
  * @param songs      alternatives, one of which plays at a time; at least one
  * @param loopDelay  silence between two songs, or between repeats of the only one
+ * @param loopPoints the part of the song that repeats; only used by a {@link #isGaplessLoop gapless loop}
  * @param volume     overall volume of the track
  * @param volumeFade seconds the volumes of the track and its layers take for a change from 0 to 1
  * @param fadeIn     seconds to fade in when the track starts; later songs of the track start at full volume
@@ -25,7 +27,7 @@ import java.util.Locale;
  * @param restart    true to start from the beginning even if the song playing before is one of this track's too
  */
 public record TrackDefinition(String id, String source, Type type, Context context, int priority, Expression when, List<Song> songs,
-                              Delay loopDelay, Volume volume, float volumeFade, float fadeIn, float fadeOut, boolean restart) {
+                              Delay loopDelay, LoopPoints loopPoints, Volume volume, float volumeFade, float fadeIn, float fadeOut, boolean restart) {
     /** What a track plays as. */
     public enum Type {
         /** Only the matching track with the highest priority plays. */
@@ -85,6 +87,11 @@ public record TrackDefinition(String id, String source, Type type, Context conte
         return songs.size() == 1 && loopDelay.max() <= 0f;
     }
 
+    /** The part of the only song that repeats, or null if the track goes from song to song or has a delay. */
+    public @Nullable LoopPoints loop() {
+        return isGaplessLoop() ? loopPoints : null;
+    }
+
     /** Sound ids by song and layer. */
     public List<List<String>> sounds() {
         return songs.stream().map(song -> song.layers().stream().map(Layer::sound).toList()).toList();
@@ -104,7 +111,7 @@ public record TrackDefinition(String id, String source, Type type, Context conte
         return volume.isDynamic() || songs.stream().anyMatch(song -> song.layers().stream().anyMatch(layer -> layer.volume().isDynamic()));
     }
 
-    /** True if both definitions play the same audio, volumes aside, so a reload can keep it playing. */
+    /** True if both definitions play the same audio, volumes and loop points aside, so a reload can keep it playing. */
     public boolean sameAudioAs(TrackDefinition other) {
         return other != null && sounds().equals(other.sounds()) && isGaplessLoop() == other.isGaplessLoop();
     }
