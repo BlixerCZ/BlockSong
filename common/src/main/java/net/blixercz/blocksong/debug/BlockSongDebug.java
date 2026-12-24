@@ -88,7 +88,7 @@ public final class BlockSongDebug {
         }
         StructureTracker.Snapshot structures = director.structures().snapshot();
         lines.add(label("Structures: ").append(Component.literal(!structures.available()
-                ? "unknown (multiplayer)"
+                ? "unknown (only servers with BlockSong tell)"
                 : structures.ids().isEmpty() ? "none here" : String.join(", ", structures.ids())).withStyle(ChatFormatting.WHITE)));
         BlockScanner.Stats blocks = director.blocks().stats();
         if (blocks.patterns() > 0) {

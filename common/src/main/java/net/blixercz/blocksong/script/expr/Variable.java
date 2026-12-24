@@ -23,7 +23,7 @@ public enum Variable {
     BIOME(Type.STRING, "biome id at the player's position, e.g. 'minecraft:plains'", true),
     BOSS_ACTIVE(Type.BOOLEAN, "a boss bar is shown"),
     BOSS_MUSIC(Type.BOOLEAN, "a shown boss bar asks for boss music (e.g. the Ender Dragon)"),
-    STRUCTURES_KNOWN(Type.BOOLEAN, "structure information is available (singleplayer only for now)");
+    STRUCTURES_KNOWN(Type.BOOLEAN, "structure information is available: in singleplayer, and on servers with BlockSong");
 
     private final Type type;
     private final String description;

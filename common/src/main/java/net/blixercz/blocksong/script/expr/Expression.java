@@ -109,7 +109,7 @@ public final class Expression {
             List<IdPattern> ids = c.idArgs(call, false);
             return Compiled.bool(env -> env.inDimension(ids));
         });
-        register("in_structure(id, ...)", "the player is inside one of these structures; ids or #tags (singleplayer)", 4, (c, call) -> {
+        register("in_structure(id, ...)", "the player is inside one of these structures; ids or #tags (on servers only if they have BlockSong)", 4, (c, call) -> {
             List<IdPattern> ids = c.idArgs(call, true);
             return Compiled.bool(env -> env.inStructure(ids));
         });

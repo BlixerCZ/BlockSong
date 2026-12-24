@@ -7,19 +7,26 @@ import net.blixercz.blocksong.config.BlockSongConfig;
 import net.blixercz.blocksong.config.ConfigManager;
 import net.blixercz.blocksong.debug.BlockSongDebug;
 import net.blixercz.blocksong.music.MusicDirector;
+import net.blixercz.blocksong.music.StructureTracker;
 import net.blixercz.blocksong.script.TrackDefinition;
 import net.blixercz.blocksong.script.TrackLibrary;
 import net.blixercz.blocksong.script.expr.IdPattern;
+import net.blixercz.blocksong.structures.StructureSender;
+import net.blixercz.blocksong.version.Game;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
+import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.WinScreen;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.sounds.Musics;
@@ -38,7 +45,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -64,6 +75,11 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
         check(library.errors().size() == 1 && library.errors().getFirst().message().contains("did you mean 'is_day'"),
                 "exactly the broken test track must fail, with a suggestion; errors: " + library.errors());
 
+        if ("servers".equals(System.getenv("BLOCKSONG_TEST"))) { // a shortcut while working on this part
+            context.runOnClient(m -> m.options.getSoundSourceOptionInstance(SoundSource.MUSIC).set(1.0));
+            testServers(context);
+            return;
+        }
         testMenuAndCredits(context);
 
         TestWorldSave save;
@@ -98,6 +114,8 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
             check(eval.endsWith("= true"), "/blocksong eval must report true, got: " + eval);
             String evalError = context.computeOnClient(m -> text(BlockSongDebug.eval(m, "is_day &&")));
             check(evalError.contains("Unexpected end of expression"), "/blocksong eval must report syntax errors, got: " + evalError);
+
+            testServerCost(singleplayer);
 
             // Switching: the higher-priority 'night' track takes over after the switch delay.
             singleplayer.getServer().runCommand("time set midnight");
@@ -138,6 +156,8 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
         check(director.engine().ambient().stats().voices() == 0, "ambient sounds must end with the world: " + director.engine().ambient().stats());
 
         testAdvancementAfterRejoining(context, save);
+
+        testServers(context);
 
         // Without menu tracks, BlockSong stops and leaves the menu to vanilla music.
         context.runOnClient(m -> TrackLibrary.get().onResourceManagerReload(ResourceManager.Empty.INSTANCE));
@@ -582,6 +602,166 @@ public class BlockSongClientGameTest implements FabricClientGameTest {
 
     private static MusicDirector.LoadInfo lastLoad(ClientGameTestContext context) {
         return context.computeOnClient(m -> MusicDirector.get().performance().lastLoad());
+    }
+
+    /** The server must hardly notice BlockSong: a check costs next to nothing, also when the player enters another chunk every time. */
+    private static void testServerCost(TestSingleplayerContext singleplayer) {
+        singleplayer.getServer().runOnServer(server -> {
+            ServerPlayer player = server.getPlayerList().getPlayers().get(0);
+            int age = player.tickCount;
+            double x = player.getX();
+            double[] micros = new double[2];
+            for (int moving = 0; moving < 2; moving++) {
+                int checks = 50_000;
+                long start = 0;
+                for (int i = -checks; i < checks; i++) { // the first half lets Java optimize the code
+                    if (i == 0) {
+                        start = System.nanoTime();
+                    }
+                    player.tickCount = 0; // a check is due
+                    player.setPosRaw(x + (moving == 1 && i % 2 == 0 ? 16 : 0), player.getY(), player.getZ());
+                    StructureSender.tick(server);
+                }
+                micros[moving] = (System.nanoTime() - start) / 1000.0 / checks;
+            }
+            player.setPosRaw(x, player.getY(), player.getZ());
+            player.tickCount = age;
+            log("server cost per check: standing " + micros[0] + " us, entering another chunk " + micros[1] + " us");
+            check(micros[0] < 5 && micros[1] < 20, "checking for structures must stay cheap: " + Arrays.toString(micros));
+        });
+    }
+
+    /** Structures on dedicated servers: known if the server has BlockSong too, otherwise everything else still works. */
+    private static void testServers(ClientGameTestContext context) {
+        try (TestServer with = new TestServer(true); TestServer without = new TestServer(false)) {
+            connect(context, with);
+            testStructures(context, with);
+            disconnect(context);
+            check(!structures(context).available(), "structures of a server must be forgotten after leaving it");
+
+            connect(context, without);
+            context.waitTicks(3 * StructureSender.INTERVAL_TICKS);
+            checkTrue(context, "!structures_known && !in_structure('#village') && in_dimension('overworld')");
+            MusicEngine.Stats stats = MusicDirector.get().engine().music().stats();
+            check(currentTrack(context).startsWith("blocksong_test:") && stats.voices() == 1 && stats.peak() > 0.01f,
+                    "music must play on a server without BlockSong, got " + currentTrack(context) + ", " + stats);
+            disconnect(context);
+
+            with.close();
+            List<String> classes = with.blockSongClasses();
+            log("classes loaded by the server: " + classes);
+            check(classes.contains("structures.StructureSender"), "the server must have run BlockSong: " + classes);
+            check(classes.stream().allMatch(c -> c.matches("BlockSong|(fabric|neoforge)\\.\\w+|platform\\.\\w+|structures\\.[\\w$]+|version\\.ServerGame")
+                    && !c.endsWith("Client")), "the server must only run the part for structures: " + classes);
+            without.close();
+            check(without.blockSongClasses().isEmpty(), "this server must not have BlockSong: " + without.blockSongClasses());
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /** Compares what the client knows with what the server's own commands say, in and around a village. */
+    private static void testStructures(ClientGameTestContext context, TestServer server) {
+        waitFor(context, server, "structure data", () -> structures(context).available());
+        checkTrue(context, "structures_known && !in_structure('#village')");
+
+        int output = server.run("locate structure #minecraft:village");
+        Matcher village = waitForOutput(context, server, output, Pattern.compile("\\[(-?\\d+), ~, (-?\\d+)]"));
+        int centerX = Integer.parseInt(village.group(1));
+        int centerZ = Integer.parseInt(village.group(2));
+        teleport(context, server, "overworld", centerX, centerZ);
+        waitFor(context, server, "the village", () -> context.computeOnClient(m -> m.level.hasChunkAt(new BlockPos(centerX, -60, centerZ))));
+        context.waitTicks(40);
+
+        List<int[]> inside = new ArrayList<>();
+        List<int[]> outside = new ArrayList<>();
+        for (int dx = -40; dx <= 40; dx += 8) {
+            for (int dz = -40; dz <= 40; dz += 8) {
+                (isInVillage(context, server, centerX + dx, centerZ + dz) ? inside : outside).add(new int[]{centerX + dx, centerZ + dz});
+            }
+        }
+        log("village at " + centerX + ", " + centerZ + ": " + inside.size() + " positions inside, " + outside.size() + " outside");
+        check(inside.size() >= 4 && outside.size() >= 4, "the test needs positions inside and outside");
+        for (int i = 0; i < 4; i++) {
+            for (List<int[]> positions : List.of(inside, outside)) {
+                int[] pos = positions.get(i * (positions.size() - 1) / 3);
+                teleport(context, server, "overworld", pos[0], pos[1]);
+                checkTrue(context, (positions == inside ? "" : "!") + "in_structure('#village') && structures_known");
+            }
+        }
+
+        // Nothing is sent as long as nothing changes, whether the player moves or not.
+        StructureTracker.Snapshot before = structures(context);
+        for (int i = 0; i < 3; i++) {
+            teleport(context, server, "overworld", outside.get(i)[0], outside.get(i)[1]);
+        }
+        check(structures(context) == before, "the server must not repeat itself");
+
+        // Music follows, and other dimensions and a new life are noticed.
+        int[] home = inside.get(inside.size() / 2);
+        teleport(context, server, "overworld", home[0], home[1]);
+        check(structures(context).ids().stream().anyMatch(id -> id.startsWith("minecraft:village_")), "ids must be known too: " + structures(context));
+        context.waitTicks(MusicDirector.SWITCH_DELAY_TICKS + 2 * MusicDirector.EVAL_INTERVAL_TICKS);
+        check(currentTrack(context).equals("blocksong_test:village"), "the village's music must play, got " + currentTrack(context));
+        teleport(context, server, "the_nether", home[0], home[1]);
+        checkTrue(context, "in_dimension('the_nether') && structures_known && !in_structure('#village')");
+        teleport(context, server, "overworld", home[0], home[1]);
+        checkTrue(context, "in_structure('#village')");
+        server.run("gamemode survival @a");
+        server.run("kill @a");
+        waitFor(context, server, "death", () -> context.computeOnClient(m -> m.player.isDeadOrDying()));
+        context.waitTicks(5);
+        context.runOnClient(m -> m.player.respawn());
+        waitFor(context, server, "respawning", () -> context.computeOnClient(m -> m.player.isAlive() && Math.abs(m.player.getX() - home[0]) > 100));
+        context.waitTicks(StructureSender.INTERVAL_TICKS + 10);
+        checkTrue(context, "structures_known && !in_structure('#village')");
+    }
+
+    private static boolean isInVillage(ClientGameTestContext context, TestServer server, int x, int z) {
+        String condition = "execute in overworld positioned " + x + " -60 " + z
+                + " %s predicate {condition:\"location_check\",predicate:{structures:\"#minecraft:village\"}} run say %s " + x + " " + z;
+        int output = server.run(condition.formatted("if", "inside"));
+        server.run(condition.formatted("unless", "outside"));
+        return waitForOutput(context, server, output, Pattern.compile("(inside|outside) " + x + " " + z + "$")).group(1).equals("inside");
+    }
+
+    /** Leaves the server time to notice the new position. */
+    private static void teleport(ClientGameTestContext context, TestServer server, String dimension, int x, int z) {
+        server.run("execute in " + dimension + " run tp @a " + x + ".5 -60 " + z + ".5");
+        waitFor(context, server, "the teleport", () -> context.computeOnClient(m -> m.player.blockPosition().getX() == x
+                && m.player.blockPosition().getZ() == z && m.level.dimension().identifier().getPath().equals(dimension)));
+        context.waitTicks(StructureSender.INTERVAL_TICKS + 15);
+    }
+
+    private static StructureTracker.Snapshot structures(ClientGameTestContext context) {
+        return context.computeOnClient(m -> MusicDirector.get().structures().snapshot());
+    }
+
+    private static void connect(ClientGameTestContext context, TestServer server) {
+        waitFor(context, server, "the server to start", server::isReady);
+        context.runOnClient(m -> ConnectScreen.startConnecting(new TitleScreen(), m, ServerAddress.parseString(server.address),
+                new ServerData("BlockSong test", server.address, ServerData.Type.OTHER), false, null));
+        waitFor(context, server, "the world", () -> context.computeOnClient(m -> m.level != null && m.player != null && Game.screen(m) == null));
+    }
+
+    private static void disconnect(ClientGameTestContext context) {
+        context.runOnClient(TestVersion::disconnect);
+        context.waitTicks(20);
+        context.setScreen(TitleScreen::new);
+        context.waitTicks(20);
+    }
+
+    private static Matcher waitForOutput(ClientGameTestContext context, TestServer server, int position, Pattern pattern) {
+        waitFor(context, server, "'" + pattern + "' in the server's output", () -> server.find(position, pattern) != null);
+        return server.find(position, pattern);
+    }
+
+    private static void waitFor(ClientGameTestContext context, TestServer server, String what, BooleanSupplier condition) {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+        while (!condition.getAsBoolean()) {
+            check(server.isAlive() && System.nanoTime() < end, "no " + what + "; the server says:\n" + server.tail());
+            context.waitTick();
+        }
     }
 
     /** The unfocused_volume setting applies only while the window is in the background. */

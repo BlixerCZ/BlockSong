@@ -3,6 +3,7 @@ package net.blixercz.blocksong.gametest;
 import com.mojang.blaze3d.platform.Window;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
 
 import java.lang.reflect.Field;
 import java.util.function.Consumer;
@@ -25,6 +26,10 @@ final class TestVersion {
         } catch (ReflectiveOperationException e) {
             throw new AssertionError(e);
         }
+    }
+
+    static void disconnect(Minecraft minecraft) {
+        minecraft.disconnectFromWorld(Component.literal("Test"));
     }
 
     static void onClientTick(Consumer<Minecraft> action) {

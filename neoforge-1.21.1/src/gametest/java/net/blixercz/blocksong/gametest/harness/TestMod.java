@@ -89,6 +89,7 @@ public final class TestMod {
         System.out.println("[BlockSong test] FAILED: " + e);
         e.printStackTrace(System.out);
         System.out.flush();
+        ProcessHandle.current().children().forEach(ProcessHandle::destroyForcibly); // servers the test has started
         Runtime.getRuntime().halt(1);
     }
 }

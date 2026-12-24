@@ -1,6 +1,7 @@
 plugins {
     id 'multiloader-loader'
     id 'net.fabricmc.fabric-loom'
+    id 'gametest-server'
 }
 
 dependencies {
@@ -32,8 +33,19 @@ loom {
             ideConfigGenerated(true)
             runDir('runs/client')
         }
+        // Started by the in-game test, see gametest-server.gradle.
+        gametestServer {
+            server()
+            ideConfigGenerated(false)
+            runDir('build/run/gametestServer')
+        }
+        named('clientGameTest') {
+            vmArg("-Dblocksong.gametest.server=${gametestServerLaunch}")
+        }
     }
 }
+
+tasks.matching { it.name == 'runClientGameTest' }.configureEach { dependsOn('prepareGametestServers') }
 
 def loaderAttribute = Attribute.of('io.github.mcgradleconventions.loader', String)
 ['apiElements', 'runtimeElements', 'sourcesElements', 'includeInternal', 'modCompileClasspath'].each { variant ->

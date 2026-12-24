@@ -8,9 +8,6 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
-import net.minecraft.core.Registry;
-import net.minecraft.core.registries.Registries;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.util.profiling.ProfilerFiller;
@@ -20,7 +17,6 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.levelgen.Heightmap;
-import net.minecraft.world.level.levelgen.structure.Structure;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Collection;
@@ -89,10 +85,6 @@ public final class Game {
     @SuppressWarnings("deprecation") // the registry holder is what the replacement in later versions returns too
     public static Holder<EntityType<?>> typeOf(Entity entity) {
         return entity.getType().builtInRegistryHolder();
-    }
-
-    public static Registry<Structure> structures(ServerLevel level) {
-        return level.registryAccess().registryOrThrow(Registries.STRUCTURE);
     }
 
     public static int minSectionY(Level level) {

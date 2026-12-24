@@ -1,0 +1,41 @@
+// Dedicated servers for the in-game test: two fresh server folders, one with and one without BlockSong, and the
+// command that starts them, which the test runs itself as a separate process (see TestServer).
+// Needs a server run called "gametestServer" and sets "gametestServerLaunch", the file with the command.
+import groovy.json.JsonOutput
+
+def serversDir = layout.buildDirectory.dir('run/gametestServer').get().asFile
+def launchFile = new File(serversDir, 'launch.json')
+ext.gametestServersDir = serversDir
+ext.gametestServerLaunch = launchFile
+
+tasks.register('prepareGametestServers') {
+    dependsOn(provider { tasks.named('runGametestServer').get().taskDependencies.getDependencies(null) })
+    outputs.upToDateWhen { false }
+    doLast {
+        ['with', 'without'].each { name ->
+            def dir = new File(serversDir, name)
+            delete(dir)
+            dir.mkdirs()
+            // Running the in-game test means agreeing to https://aka.ms/MinecraftEULA for these servers.
+            new File(dir, 'eula.txt').text = 'eula=true\n'
+            new File(dir, 'server.properties').text = [
+                    'online-mode=false', 'server-ip=127.0.0.1', 'level-type=minecraft\\:flat', 'level-seed=1', 'generate-structures=true',
+                    'gamemode=spectator', 'difficulty=peaceful', 'spawn-protection=0', 'view-distance=6', 'simulation-distance=4', 'sync-chunk-writes=false'
+            ].join('\n') + '\n'
+        }
+        def run = tasks.named('runGametestServer').get()
+        def classpath = run.hasProperty('classpathProvider') ? run.classpath + run.classpathProvider : run.classpath
+        def environment = run.environment.findAll { key, value -> System.getenv(key) != String.valueOf(value) }
+        def java = run.javaLauncher.isPresent() ? run.javaLauncher.get().executablePath.asFile.path : run.executable
+        // Loom puts the classpath, which is passed separately here, into a file that only its own task creates.
+        def jvmArgs = run.allJvmArgs.collect { it as String }.findAll { !(it.startsWith('@') && !new File(it.substring(1)).exists()) }
+        launchFile.text = JsonOutput.toJson([
+                java       : java as String,
+                jvmArgs    : jvmArgs,
+                classpath  : classpath.asPath,
+                main       : run.mainClass.get(),
+                args       : (run.args + run.argumentProviders.collectMany { it.asArguments().toList() }).collect { it as String },
+                environment: environment.collectEntries { key, value -> [(key): value as String] }
+        ])
+    }
+}

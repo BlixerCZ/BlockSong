@@ -5,7 +5,10 @@ import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.client.gui.screens.GenericMessageScreen;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.ChunkPos;
+
+import java.util.function.Consumer;
 
 /** An open singleplayer world; closing it returns to the title screen. */
 public final class TestSingleplayerContext implements AutoCloseable {
@@ -47,6 +50,11 @@ public final class TestSingleplayerContext implements AutoCloseable {
         public void runCommand(String command) {
             IntegratedServer server = context.computeOnClient(Minecraft::getSingleplayerServer);
             server.submit(() -> server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), command)).join();
+        }
+
+        public void runOnServer(Consumer<MinecraftServer> action) {
+            IntegratedServer server = context.computeOnClient(Minecraft::getSingleplayerServer);
+            server.submit(() -> action.accept(server)).join();
         }
     }
 

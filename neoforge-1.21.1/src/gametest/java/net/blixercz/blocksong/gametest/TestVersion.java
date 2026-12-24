@@ -27,6 +27,11 @@ final class TestVersion {
         minecraft.setWindowActive(focused);
     }
 
+    static void disconnect(Minecraft minecraft) {
+        minecraft.level.disconnect();
+        minecraft.disconnect();
+    }
+
     static void onClientTick(Consumer<Minecraft> action) {
         NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, event -> action.accept(Minecraft.getInstance()));
     }

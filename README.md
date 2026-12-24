@@ -4,10 +4,20 @@ Dynamic music for Minecraft in the spirit of Terraria: what plays depends on the
 weather, time of day, location and nearby entities. Planned: user-defined rules (JSON in resource
 packs) and multi-layer tracks whose stems fade in and out with the environment.
 
-**Current state:** Fabric 26.2 and NeoForge 1.21.1 with the same features, client-only. Music is chosen by track files in resource packs (JSON with
+**Current state:** Fabric 26.2 and NeoForge 1.21.1 with the same features. BlockSong is a client mod; installing it on
+the server too is optional and only adds structures, see [below](#on-servers). Music is chosen by track files in resource packs (JSON with
 a small condition language, see [docs/SCRIPTING.md](docs/SCRIPTING.md)); when no track matches, vanilla
 music plays. Tracks can have layers whose volume follows the game, and ambient tracks play over the music. The menu and the credits can have their own tracks too. A built-in "BlockSong Examples" resource pack has rules for day, night, caves, the Deep Dark,
 the Warden and bosses, with synthesized test loops.
+
+## On servers
+
+BlockSong works on every server, also those without it, and players without it can join servers that have it.
+The one thing clients can't find out themselves is which structure a player is inside. For `in_structure(...)` to
+work in multiplayer, put the same jar into the server's `mods` folder (on Fabric together with Fabric API).
+
+The server runs nothing but that: it checks once a second where each player with BlockSong is, and sends a
+message only when the structures around the player change. It plays no music and reads no track files.
 
 ## Settings
 
@@ -36,7 +46,7 @@ song ends or you walk away. This also holds back vanilla music.
 | `./gradlew build` | Builds `fabric/build/libs/blocksong-fabric-26.2-<version>.jar` and `neoforge-1.21.1/build/libs/blocksong-neoforge-1.21.1-<version>.jar` |
 | `./gradlew :fabric:runClient`, `:neoforge-1.21.1:runClient` | Starts a dev client with the mod |
 | `./gradlew test` | Unit tests of the script language, track parser and mixer, for both versions |
-| `./gradlew --parallel --continue :fabric:runClientGameTest :neoforge-1.21.1:runGametest` | Automated in-game test of both versions (creates a world, checks loading, track choice, switching, audio) |
+| `./gradlew --parallel --continue :fabric:runClientGameTest :neoforge-1.21.1:runGametest` | Automated in-game test of both versions (creates a world, checks loading, track choice, switching, audio, and joins two dedicated servers, one with BlockSong). It starts these servers with `eula=true`, so running it means agreeing to the [Minecraft EULA](https://aka.ms/MinecraftEULA). With the environment variable `BLOCKSONG_TEST=servers` it only does the part with the servers |
 
 ## Project layout
 
@@ -48,12 +58,14 @@ common/        loader-independent code, compiled against plain vanilla Minecraft
   script/expr/ condition language: lexer, parser, type-checking compiler (no Minecraft classes)
   music/       MusicDirector (picks what plays), AmbientDirector, TrackPlayer (plays one track),
                SongLoader (background loading), GameEnvironment (game state for conditions),
-               JukeboxTracker (pauses the music for jukeboxes), StructureTracker (asks the integrated server which structures the player is in)
+               JukeboxTracker (pauses the music for jukeboxes), StructureTracker (what the server has told about structures)
+  structures/  the only part that runs on servers: StructureSender tells players with BlockSong which structures
+               they are inside
   blocks/      BlockScanner (remembers where the blocks scripts ask about are)
   config/      player settings in config/blocksong.json
   debug/       output of the /blocksong command
   mixin/       mixins that fit every Minecraft version
-  version/     everything that depends on the Minecraft version: Game (calls) and version/mixin
+  version/     everything that depends on the Minecraft version: Game (calls), ServerGame (calls on the server) and version/mixin
   platform/    Platform service interface implemented by each loader
   resources/assets/blocksong/icon.png mod icon for both versions (placeholder, 128x128)
   resources/resourcepacks/examples/   built-in example pack (tracks + .ogg loops)
@@ -87,6 +99,13 @@ For every block or tag in use, `BlockScanner` keeps one bit per block for the ch
 player. A section is read once: its palette rules most of them out, the others are read within 0.25 ms per
 tick. Mixins into `LevelChunk` and `ClientLevel` report block changes and loaded chunks from then on. An
 answer is only counted again when the player has moved to another block or something relevant has changed.
+
+### How structures work
+
+Clients know nothing about structures, so `StructureSender` runs on the server (in singleplayer on the integrated
+one). When a player enters another chunk, it looks up the structures that reach into it; until the next chunk a
+check only compares the position with those few, usually none. It never waits for a chunk to load. The network
+channel is optional, so clients and servers without BlockSong are not affected.
 
 ### Several Minecraft versions
 

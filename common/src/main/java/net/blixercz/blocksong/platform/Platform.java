@@ -1,5 +1,8 @@
 package net.blixercz.blocksong.platform;
 
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.server.level.ServerPlayer;
+
 import java.nio.file.Path;
 
 /**
@@ -14,4 +17,9 @@ public interface Platform {
 
     /** The game's config directory. */
     Path getConfigDir();
+
+    /** On the server: true if the player's game understands this message, so has BlockSong. */
+    boolean canSend(ServerPlayer player, CustomPacketPayload.Type<?> type);
+
+    void send(ServerPlayer player, CustomPacketPayload payload);
 }

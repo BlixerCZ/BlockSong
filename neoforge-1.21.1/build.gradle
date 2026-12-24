@@ -3,6 +3,7 @@
 plugins {
     id 'multiloader-common'
     id 'net.neoforged.moddev'
+    id 'gametest-server'
 }
 
 base {
@@ -81,6 +82,13 @@ neoForge {
             gameDirectory = gametestDir
             sourceSet = sourceSets.gametest
             loadedMods = [mods.blocksongGametest] // BlockSong itself comes from its finished jar, see prepareGametest
+            systemProperty('blocksong.gametest.server', gametestServerLaunch.path)
+        }
+        // Started by the in-game test, see gametest-server.gradle.
+        gametestServer {
+            server()
+            gameDirectory = gametestServersDir
+            loadedMods = [] // from the jar here too
         }
     }
 }
@@ -101,7 +109,17 @@ def prepareGametest = tasks.register('prepareGametest') {
         ].join('\n') + '\n'
     }
 }
-tasks.matching { it.name == 'runGametest' }.configureEach { dependsOn(prepareGametest) }
+tasks.named('prepareGametestServers') {
+    def modJar = tasks.named('jar', Jar).flatMap { it.archiveFile }
+    inputs.file(modJar)
+    doLast {
+        copy {
+            from(modJar)
+            into(new File(gametestServersDir, 'with/mods'))
+        }
+    }
+}
+tasks.matching { it.name == 'runGametest' }.configureEach { dependsOn(prepareGametest, 'prepareGametestServers') }
 
 dependencies {
     compileOnly("org.jspecify:jspecify:${jspecify_version}")

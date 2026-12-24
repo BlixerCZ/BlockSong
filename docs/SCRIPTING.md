@@ -204,7 +204,7 @@ Ids may leave out `minecraft:`. Where tags are allowed, write them with `#`, e.g
 | `dimension` / `biome` | string | Ids, e.g. `biome == 'plains'` |
 | `boss_active` | boolean | A boss bar is shown |
 | `boss_music` | boolean | A shown boss bar asks for boss music (Ender Dragon) |
-| `structures_known` | boolean | Structure data is available (singleplayer) |
+| `structures_known` | boolean | Structure data is available: in singleplayer, and on servers that have BlockSong too |
 
 ### Functions
 
@@ -212,7 +212,7 @@ Ids may leave out `minecraft:`. Where tags are allowed, write them with `#`, e.g
 | --- | --- |
 | `in_biome(id, ...)` | Player is in one of these biomes (ids or `#tags`) |
 | `in_dimension(id, ...)` | Player is in one of these dimensions |
-| `in_structure(id, ...)` | Player is inside one of these structures (ids or `#tags`). **Singleplayer only** for now: on servers it is always false |
+| `in_structure(id, ...)` | Player is inside one of these structures (ids or `#tags`), see [below](#structures) |
 | `entity_nearby(id, radius)` | An entity of this type or `#tag` is within `radius` blocks (1–128) |
 | `entity_count(id, radius)` | How many such entities are within `radius` blocks |
 | `boss(id, ...)` | A boss bar of this entity is shown, e.g. `boss('wither')`; `boss('raid')` for raids |
@@ -222,6 +222,21 @@ Ids may leave out `minecraft:`. Where tags are allowed, write them with `#`, e.g
 | `advancement(id)` | The player has completed this advancement, see [below](#advancements) |
 | `between(v, min, max)` | `min <= v <= max` |
 | `min(a, b, ...)` `max(a, b, ...)` `clamp(v, min, max)` `abs(v)` | Math |
+
+### Structures
+
+Only the server knows where structures are. `in_structure(...)` works in singleplayer, in worlds opened to LAN by
+a player with BlockSong, and on **servers that have BlockSong installed**. On other servers it is always false.
+
+- `structures_known` tells whether it works. Without it, characteristic blocks can serve as a guess:
+
+  ```text
+  in_structure('fortress') || (!structures_known && block_count('nether_bricks', 24) > 60)
+  ```
+
+- The player must be inside a part of the structure, such as a house of a village. Between the houses it is false.
+- The server checks once a second.
+- `/blocksong status` shows the structures around the player.
 
 ### Blocks
 
